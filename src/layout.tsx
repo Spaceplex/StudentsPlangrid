@@ -23,6 +23,12 @@ export const UserChip = ({ name }: { name: string }) => (
   </span>
 );
 
+export const SignOut = () => (
+  <form method="post" action="/logout">
+    <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
+  </form>
+);
+
 export const BaseHtml =({ children, head = "", title }: BaseHtmlProps) => `
   <!DOCTYPE html>
   <html lang="en">

@@ -263,6 +263,7 @@ async function setupTaskBoard() {
   const exportButton = document.getElementById("btn-export-map");
   const sheetId = mapElement.dataset.sheetId;
   const currentUser = mapElement.dataset.currentUser || "unknown";
+  const canEdit = mapElement.dataset.canEdit === "true";
 
   const canvas = await renderPdfToCanvas(mapElement.dataset.pdfUrl);
   mapElement.replaceChildren();
@@ -414,7 +415,7 @@ async function setupTaskBoard() {
       fillOpacity: 0.55,
       bubblingMouseEvents: false,
     }).addTo(map);
-    marker.bindTooltip(task.name, { direction: "top", offset: [0, -10] });
+    marker.bindTooltip(makeElement("span", "", task.name), { direction: "top", offset: [0, -10] });
     marker.on("click", () => selectTask(task, marker));
     markers.set(task.id, marker);
     if (select) selectTask(task, marker);
@@ -434,7 +435,7 @@ async function setupTaskBoard() {
         makeElement(
           "p",
           "muted py-2",
-          tasks.length === 0 ? "No tasks yet. Use + Task to add one." : "No tasks match the filters.",
+          tasks.length === 0 ? "No tasks yet." : "No tasks match the filters.",
         ),
       );
       return;
@@ -547,34 +548,35 @@ async function setupTaskBoard() {
     );
     container.appendChild(location);
 
-    const actions = makeElement("div", "flex gap-2");
-    const editButton = makeElement("button", "btn btn-sm", "Edit");
-    editButton.type = "button";
-    editButton.addEventListener("click", () => showTaskForm(task));
-    const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
-    deleteButton.type = "button";
-    deleteButton.addEventListener("click", () => deleteTask(task));
-    actions.append(editButton, deleteButton);
-    container.appendChild(actions);
+    if (canEdit) {
+      const actions = makeElement("div", "flex flex-wrap gap-2");
+      const editButton = makeElement("button", "btn btn-sm", "Edit");
+      editButton.type = "button";
+      editButton.addEventListener("click", () => showTaskForm(task));
+      const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
+      deleteButton.type = "button";
+      deleteButton.addEventListener("click", () => deleteTask(task));
+      actions.append(editButton, deleteButton);
+      container.appendChild(actions);
+    }
 
     const mediaSection = makeElement("div", "flex flex-col gap-2 border-t border-zinc-800 pt-4");
     const mediaHeader = makeElement("div", "flex items-center justify-between");
     mediaHeader.appendChild(makeElement("span", "label", "Media"));
+    const previews = makeElement("div", "flex flex-wrap gap-2");
+    mediaSection.append(mediaHeader, previews);
+    container.appendChild(mediaSection);
+    panel.replaceChildren(container);
+    loadTaskMedia(task.id, previews);
+
+    if (!canEdit) return;
     const addMediaButton = makeElement("button", "btn btn-sm", "Add media");
     addMediaButton.type = "button";
     mediaHeader.appendChild(addMediaButton);
     const mediaInput = makeElement("input", "hidden");
     mediaInput.type = "file";
     mediaInput.accept = "image/*,video/*,application/pdf";
-    const previews = makeElement("div", "flex flex-wrap gap-2");
-    mediaSection.appendChild(mediaHeader);
     mediaSection.appendChild(mediaInput);
-    mediaSection.appendChild(previews);
-    container.appendChild(mediaSection);
-
-    panel.replaceChildren(container);
-
-    loadTaskMedia(task.id, previews);
     addMediaButton.addEventListener("click", () => mediaInput.click());
     mediaInput.addEventListener("change", async () => {
       const file = mediaInput.files && mediaInput.files[0];
@@ -788,6 +790,10 @@ async function loadTaskMedia(taskId, container) {
 function renderMedia(container, media, prepend) {
   const empty = container.querySelector("[data-empty-message]");
   if (empty) empty.remove();
+  if (!media.url) {
+    container.appendChild(makeElement("p", "muted", "Attachment unavailable."));
+    return;
+  }
 
   const mediaType = media.media_type || "";
   const name = media.original_name || "Attachment";
@@ -797,19 +803,19 @@ function renderMedia(container, media, prepend) {
   if (mediaType.startsWith("video/")) {
     item = makeElement("div", frame);
     const video = makeElement("video", "h-20 w-32 object-cover");
-    video.src = media.public_url;
+    video.src = media.url;
     video.muted = true;
     video.controls = true;
     item.appendChild(video);
   } else {
     item = makeElement("a", frame + " block transition-colors duration-150 hover:border-zinc-500");
-    item.href = media.public_url;
+    item.href = media.url;
     item.target = "_blank";
     item.rel = "noopener";
     item.title = name;
     if (mediaType.startsWith("image/")) {
       const image = makeElement("img", "h-20 w-20 object-cover");
-      image.src = media.public_url;
+      image.src = media.url;
       image.alt = name;
       item.appendChild(image);
     } else {

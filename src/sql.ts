@@ -1,6 +1,84 @@
 import { supabase } from "./db";
 import { Buffer } from "buffer";
 
+export interface User {
+  id: string;
+  username: string;
+  is_admin: boolean;
+}
+
+export type BuildingRole = "viewer" | "editor";
+export type BuildingAccess = BuildingRole | "none";
+
+export async function getUsers(): Promise<User[]> {
+  const { data, error } = await supabase
+    .from("app_users").select("id, username, is_admin").order("username");
+  if (error) throw error;
+  return data;
+}
+
+export async function getUserCredentials(username: string): Promise<(User & { password_hash: string }) | null> {
+  const { data, error } = await supabase
+    .from("app_users").select("id, username, is_admin, password_hash")
+    .eq("username", username).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function createUser(username: string, passwordHash: string): Promise<{ id: string } | null> {
+  const { data, error } = await supabase.from("app_users")
+    .insert({ username, password_hash: passwordHash }).select("id").single();
+  if (error?.code === "23505") return null;
+  if (error) throw error;
+  return data;
+}
+
+export async function saveSession(session: { token_hash: string; user_id: string; expires_at: string }) {
+  const { error } = await supabase.from("app_sessions").insert(session);
+  if (error) throw error;
+}
+
+export async function deleteSession(tokenHash: string) {
+  const { error } = await supabase.from("app_sessions").delete().eq("token_hash", tokenHash);
+  if (error) throw error;
+}
+
+export async function getSessionUser(tokenHash: string): Promise<User | null> {
+  const { data: session, error } = await supabase.from("app_sessions").select("user_id")
+    .eq("token_hash", tokenHash).gt("expires_at", new Date().toISOString()).maybeSingle();
+  if (error) throw error;
+  if (!session) return null;
+
+  const { data, error: userError } = await supabase.from("app_users").select("id, username, is_admin")
+    .eq("id", session.user_id).maybeSingle();
+  if (userError) throw userError;
+  return data;
+}
+
+export async function getBuildingRole(buildingId: string, userId: string): Promise<BuildingRole | null> {
+  const { data, error } = await supabase.from("building_memberships").select("role")
+    .eq("building_id", buildingId).eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  return data?.role ?? null;
+}
+
+export async function getBuildingMembers(buildingId: string): Promise<{ user_id: string; role: BuildingRole }[]> {
+  const { data, error } = await supabase.from("building_memberships").select("user_id, role")
+    .eq("building_id", buildingId);
+  if (error) throw error;
+  return data;
+}
+
+export async function setBuildingAccess(buildingId: string, userIds: string[], access: BuildingAccess) {
+  const members = supabase.from("building_memberships");
+  const result = access === "none"
+    ? await members.delete().eq("building_id", buildingId).in("user_id", userIds)
+    : await members.upsert(userIds.map((userId) => ({
+        building_id: buildingId, user_id: userId, role: access,
+      })), { onConflict: "building_id,user_id" });
+  if (result.error) throw result.error;
+}
+
 export interface Project { // Alias for buildings idk
   id: string;
   name: string;
@@ -37,7 +115,7 @@ export interface Media {
   file_key: string;
   original_name: string;
   media_type: string;
-  public_url: string;
+  url: string | null;
   created_at: string;
 }
 
@@ -52,12 +130,35 @@ export async function addProject(projectName: string): Promise<boolean> {
   return true;
 }
 
-export async function getProjects(): Promise<Project[]> {
-  const { data, error } = await supabase
-    .from("buildings")
-    .select("*");
-  if (error || !data) return [];
+export async function getProjects(user: User): Promise<Project[]> {
+  const buildings = supabase.from("buildings");
+  if (user.is_admin) {
+    const { data, error } = await buildings.select("*").order("name");
+    if (error) throw error;
+    return data;
+  }
+
+  const { data: memberships, error: membershipError } = await supabase.from("building_memberships")
+    .select("building_id").eq("user_id", user.id);
+  if (membershipError) throw membershipError;
+  if (memberships.length === 0) return [];
+
+  const { data, error } = await buildings.select("*")
+    .in("id", memberships.map(({ building_id }) => building_id)).order("name");
+  if (error) throw error;
   return data;
+}
+
+export async function getSheetBuilding(sheetId: string): Promise<string | null> {
+  const { data, error } = await supabase.from("sheets").select("building_id").eq("id", sheetId).maybeSingle();
+  if (error) throw error;
+  return data?.building_id ?? null;
+}
+
+export async function getTaskSheet(taskId: string): Promise<string | null> {
+  const { data, error } = await supabase.from("tasks").select("sheet_id").eq("id", taskId).maybeSingle();
+  if (error) throw error;
+  return data?.sheet_id ?? null;
 }
 
 export async function getProject(projectId: string): Promise<Project | null> {
@@ -136,7 +237,7 @@ export async function getSheetPdfUrl(pdfKey: string): Promise<string | null> {
   if (!pdfKey) return null;
   const { data, error } = await supabase.storage
     .from(SHEET_BUCKET)
-    .createSignedUrl(pdfKey, 60 * 60);
+    .createSignedUrl(pdfKey, 5 * 60);
   if (error || !data) return null;
   return data.signedUrl;
 }
@@ -189,21 +290,22 @@ export async function updateTask(
 
 export const MEDIA_BUCKET = "task-media";
 
-let mediaBucketReady: Promise<void> | null = null;
-export const ensureMediaBucket = () =>
-  (mediaBucketReady ??= (async () => {
-    const { error } = await supabase.storage.getBucket(MEDIA_BUCKET);
-    if (!error) return;
-    const { error: createError } = await supabase.storage.createBucket(
-      MEDIA_BUCKET,
-      { public: true },
-    );
-    if (createError && !/already exists/i.test(createError.message)) {
-      console.error("Failed to create media bucket:", createError.message);
-    }
-  })());
+export async function ensureMediaBucket() {
+  const { data: bucket, error } = await supabase.storage.getBucket(MEDIA_BUCKET);
+  if (bucket) {
+    if (bucket.public) throw new Error("Apply the permissions migration to make task-media private.");
+    return;
+  }
+  if (error && !/not found/i.test(error.message)) throw error;
+  const { error: createError } = await supabase.storage.createBucket(MEDIA_BUCKET, { public: false });
+  if (createError && !/already exists/i.test(createError.message)) throw createError;
+}
 
-// Prototype function kinda
+async function signMedia(media: Omit<Media, "url">): Promise<Media> {
+  const { data } = await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(media.file_key, 5 * 60);
+  return { ...media, url: data?.signedUrl ?? null };
+}
+
 export async function addMedia(attachment: {
   taskId: string;
   uploadedBy: string;
@@ -211,7 +313,6 @@ export async function addMedia(attachment: {
   originalName: string;
   mediaType: string;
 }): Promise<Media | null> {
-  await ensureMediaBucket();
   const { data, error } = await supabase
     .from("attachments")
     .insert([
@@ -228,18 +329,10 @@ export async function addMedia(attachment: {
 
   if (error || !data) return null;
 
-  // Retrieve public CDN URL from Supabase Storage
-  const { data: urlData } = supabase.storage
-    .from("task-media")
-    .getPublicUrl(attachment.fileKey);
-
-  return {
-    ...data,
-    public_url: urlData.publicUrl,
-  };
+  return signMedia(data);
 }
+
 export async function getMediaFromTask(taskId: string): Promise<Media[]> {
-  await ensureMediaBucket();
   const { data, error } = await supabase
     .from("attachments")
     .select("*")
@@ -247,19 +340,11 @@ export async function getMediaFromTask(taskId: string): Promise<Media[]> {
 
   if (error || !data) return[];
 
-  return data.map((item) => {
-    const { data: urlData } = supabase.storage
-      .from("task-media")
-      .getPublicUrl(item.file_key);
-
-    return {
-      ...item,
-      public_url: urlData.publicUrl,
-    };
-  });
+  if (data.length) await ensureMediaBucket();
+  return Promise.all(data.map(signMedia));
 }
 
-async function removeFiles(bucket: string, keys: string[]): Promise<boolean> {
+export async function removeFiles(bucket: string, keys: string[]): Promise<boolean> {
   if (keys.length === 0) return true;
   const { error } = await supabase.storage.from(bucket).remove(keys);
   if (error) console.error(`Failed to remove files from ${bucket}:`, error.message);

@@ -96,7 +96,7 @@ function mapExportTemplate(title, json) {
 
     L.circleMarker([data.height - task.y, task.x], {
       radius: 11, color, weight: 3, fillColor: color, fillOpacity: 0.6,
-    }).bindTooltip(task.name).bindPopup(popup).addTo(map);
+    }).bindTooltip(el("span", task.name)).bindPopup(popup).addTo(map);
   });
 </script>
 </body>

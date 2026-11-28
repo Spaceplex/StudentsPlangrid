@@ -8,12 +8,12 @@
         "@elysiajs/html": "^1.4.2",
         "@supabase/supabase-js": "^2.118.0",
         "elysia": "^1.4.30",
+        "typed-html": "^3.0.1",
       },
       "devDependencies": {
         "@tailwindcss/cli": "^4.3.3",
         "@types/bun": "latest",
         "tailwindcss": "^4.3.3",
-        "typed-html": "^3.0.1",
       },
       "peerDependencies": {
         "typescript": "^7",

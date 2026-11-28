@@ -1,16 +1,17 @@
 import { Elysia, t } from "elysia";
 import * as elements from "typed-html";
-import { BaseHtml, UserChip, escapeHtml } from "./layout";
+import { currentUser, requireAdmin } from "./auth";
+import { BaseHtml, SignOut, UserChip, escapeHtml } from "./layout";
 import * as sql from "./sql";
 
-export const ProjectList = async () => {
-  const projects = await sql.getProjects();
+const ProjectList = async ({ user }: { user: sql.User }) => {
+  const projects = await sql.getProjects(user);
 
   return (
     <div id="project-list" class="mt-4 grid gap-3 sm:grid-cols-2">
       {projects.length === 0 ? (
         <p class="muted col-span-full rounded-xl border border-dashed border-zinc-800 p-8 text-center">
-          No buildings yet. Add one to get started.
+          {user.is_admin ? "No buildings yet. Add one to get started." : "You haven't been given access to a building yet."}
         </p>
       ) : (
         projects
@@ -30,7 +31,7 @@ export const ProjectList = async () => {
   );
 };
 
-export const NewProjectButton = () => (
+const NewProjectButton = () => (
   <div id="new-project-container" class="flex justify-end">
     <button
       class="btn btn-primary"
@@ -43,13 +44,25 @@ export const NewProjectButton = () => (
   </div>
 );
 
-export const ProjectSelectPage = async ({ currentUser }: { currentUser: string }) => (
+const ProjectSection = async ({ user, errorMessage = "" }: { user: sql.User; errorMessage?: string }) => (
+  <div id="project-section">
+    {user.is_admin ? <NewProjectButton /> : ""}
+    {errorMessage && <p class="mt-3 text-sm text-red-400">{errorMessage}</p>}
+    {await ProjectList({ user })}
+  </div>
+);
+
+const ProjectSelectPage = async ({ user }: { user: sql.User }) => (
   <BaseHtml title="Buildings">
     <body class="min-h-screen">
       <header class="border-b border-zinc-800 bg-zinc-900/60">
-        <div class="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
+        <div class="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 px-6 py-4">
           <span class="font-semibold">StudentsPlangrid</span>
-          <UserChip name={currentUser} />
+          <div class="flex items-center gap-2">
+            {user.is_admin ? <a class="btn btn-sm" href="/admin/access">Manage access</a> : ""}
+            <UserChip name={user.username} />
+            <SignOut />
+          </div>
         </div>
       </header>
 
@@ -59,61 +72,44 @@ export const ProjectSelectPage = async ({ currentUser }: { currentUser: string }
           <p class="muted mt-1">Pick a building to open its floor plans and tasks.</p>
         </div>
 
-        {/* WRAPPER ADDED HERE SO HTMX HAS A MATCHING TARGET ON PAGE LOAD */}
-        <div id="project-section">
-          <NewProjectButton />
-          {await ProjectList()}
-        </div>
+        {await ProjectSection({ user })}
       </main>
     </body>
   </BaseHtml>
 );
 
 export const projectRoutes = new Elysia()
-  .get("/projects", async ({ cookie: { auth_user }, redirect }) => {
-    const username = auth_user.value;
-    if (!username) return redirect("/");
+  .get("/projects", async ({ cookie: { session }, redirect }) => {
+    const user = await currentUser(session?.value);
+    if (!user) return redirect("/");
 
-    return await ProjectSelectPage({ currentUser: username });
+    return ProjectSelectPage({ user });
   })
 
-  .get("/projects/new-form", () => (
-    <form
-      id="new-project-container"
-      class="flex items-center justify-end gap-2"
-      hx-post="/projects"
-      hx-target="#project-section"
-      hx-swap="outerHTML"
-    >
-      <input
-        type="text"
-        name="name"
-        placeholder="Building name"
-        class="input max-w-xs"
-        required
-        autofocus
-      />
-      <button type="submit" class="btn btn-primary">
-        Save
-      </button>
-    </form>
-  ))
+  .get("/projects/new-form", async ({ cookie: { session } }) => {
+    await requireAdmin(session?.value);
+    return (
+      <form
+        id="new-project-container"
+        class="flex items-center justify-end gap-2"
+        hx-post="/projects"
+        hx-target="#project-section"
+        hx-swap="outerHTML"
+      >
+        <input type="text" name="name" placeholder="Building name" class="input max-w-xs" required />
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+    );
+  })
 
   .post(
     "/projects",
-    async ({ body }) => {
+    async ({ body, cookie: { session } }) => {
+      const user = await requireAdmin(session?.value);
       const projectName = body.name.trim();
-      let errorMessage: string | null = null;
-      if (projectName && !(await sql.addProject(projectName))) {
-        errorMessage = "Could not save project. Please try again.";
-      }
-      return (
-        <div id="project-section">
-          <NewProjectButton />
-          {errorMessage && <p class="mt-3 text-sm text-red-400">{errorMessage}</p>}
-          {await ProjectList()}
-        </div>
-      );
+      if (!projectName) return ProjectSection({ user, errorMessage: "Enter a building name." });
+      const saved = await sql.addProject(projectName);
+      return ProjectSection({ user, errorMessage: saved ? "" : "Could not save project. Please try again." });
     },
     {
       body: t.Object({

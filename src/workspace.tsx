@@ -1,6 +1,7 @@
 import { Elysia, t } from "elysia";
 import * as elements from "typed-html";
-import { BaseHtml, UserChip, escapeHtml } from "./layout";
+import { BaseHtml, SignOut, UserChip, escapeHtml } from "./layout";
+import { requireBuildingAccess } from "./permissions";
 import * as sql from "./sql";
 
 const SheetList = ({
@@ -108,6 +109,7 @@ export const ProjectWorkspacePage = async ({
   selectedSheet,
   pdfUrl,
   tasks,
+  canEdit,
 }: {
   currentUser: string;
   project: sql.Project;
@@ -115,6 +117,7 @@ export const ProjectWorkspacePage = async ({
   selectedSheet?: sql.Sheet;
   pdfUrl?: string | null;
   tasks: sql.Task[];
+  canEdit: boolean;
 }) => (
   <BaseHtml
     title={project.name}
@@ -130,7 +133,7 @@ export const ProjectWorkspacePage = async ({
             {escapeHtml(project.name)}
           </h1>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button
             id="btn-report"
             type="button"
@@ -140,7 +143,7 @@ export const ProjectWorkspacePage = async ({
           >
             Report
           </button>
-          {selectedSheet && pdfUrl ? (
+          {canEdit && selectedSheet && pdfUrl ? (
             <button id="btn-create-task" type="button" class="btn btn-primary">
               + Task
             </button>
@@ -148,26 +151,17 @@ export const ProjectWorkspacePage = async ({
             ""
           )}
           <UserChip name={currentUser} />
+          <SignOut />
         </div>
       </header>
 
       <div class="flex min-h-0 flex-1 flex-col gap-4 p-4 lg:flex-row">
         <aside class="card flex w-full shrink-0 flex-col gap-3 p-3 lg:w-60">
           <h2 class="section-title px-1 pt-1">Floors</h2>
-          <button
-            id="btn-new-floor"
-            type="button"
-            data-building-id={project.id}
-            class="btn w-full"
-          >
-            + New floor
-          </button>
-          <input
-            id="pdf-upload"
-            type="file"
-            accept="application/pdf"
-            class="hidden"
-          />
+          {canEdit ? [
+            <button id="btn-new-floor" type="button" data-building-id={project.id} class="btn w-full">+ New floor</button>,
+            <input id="pdf-upload" type="file" accept="application/pdf" class="hidden" />,
+          ] : ""}
 
           <div class="min-h-0 flex-1 overflow-y-auto">
             {await SheetList({
@@ -177,19 +171,16 @@ export const ProjectWorkspacePage = async ({
             })}
           </div>
 
-          <button
-            id="btn-delete-building"
-            type="button"
-            data-building-id={project.id}
-            class="btn btn-danger btn-sm"
-          >
-            Delete building
-          </button>
+          {canEdit ? (
+            <button id="btn-delete-building" type="button" data-building-id={project.id} class="btn btn-danger btn-sm">
+              Delete building
+            </button>
+          ) : ""}
         </aside>
 
         <main class="card flex min-h-[60vh] min-w-0 flex-1 flex-col overflow-hidden">
           {selectedSheet ? (
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
               <h2 id="sheet-name" class="truncate font-medium">
                 {escapeHtml(selectedSheet.name)}
               </h2>
@@ -201,15 +192,11 @@ export const ProjectWorkspacePage = async ({
                 ) : (
                   ""
                 )}
-                <button
-                  id="btn-delete-floor"
-                  type="button"
-                  data-sheet-id={selectedSheet.id}
-                  data-building-id={project.id}
-                  class="btn btn-danger btn-sm"
-                >
-                  Delete floor
-                </button>
+                {canEdit ? (
+                  <button id="btn-delete-floor" type="button" data-sheet-id={selectedSheet.id} data-building-id={project.id} class="btn btn-danger btn-sm">
+                    Delete floor
+                  </button>
+                ) : ""}
               </div>
             </div>
           ) : (
@@ -226,6 +213,7 @@ export const ProjectWorkspacePage = async ({
                   data-pdf-url={pdfUrl}
                   data-sheet-id={selectedSheet.id}
                   data-current-user={currentUser}
+                  data-can-edit={canEdit ? "true" : "false"}
                 >
                   <p class="muted flex h-full items-center justify-center">
                     Loading plan...
@@ -239,10 +227,10 @@ export const ProjectWorkspacePage = async ({
               )
             ) : (
               <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1 text-center">
-                <p class="font-medium">No floor selected</p>
+                <p class="font-medium">{sheets.length === 0 ? "No floors yet" : "No floor selected"}</p>
                 <p class="muted">
                   {sheets.length === 0
-                    ? "Upload a floor plan PDF with + New floor to get started."
+                    ? canEdit ? "Upload a floor plan PDF to get started." : "A floor plan will appear here once it's uploaded."
                     : "Pick a floor on the left to view its plan."}
                 </p>
               </div>
@@ -271,12 +259,8 @@ export const ProjectWorkspacePage = async ({
 export const workspaceRoutes = new Elysia()
   .get(
     "/projects/:id",
-    async ({ params, query, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
-        set.redirect = "/";
-        return "";
-      }
+    async ({ params, query, cookie: { session }, set }) => {
+      const { user, canEdit } = await requireBuildingAccess(session?.value, { kind: "building", id: params.id }, "view");
 
       const project = await sql.getProject(params.id);
 
@@ -293,23 +277,20 @@ export const workspaceRoutes = new Elysia()
       ]);
 
       return await ProjectWorkspacePage({
-        currentUser: username,
+        currentUser: user.username,
         project,
         sheets,
         selectedSheet,
         pdfUrl,
         tasks,
+        canEdit,
       });
     },
   )
   .post(
     "/projects/:id/sheets",
-    async ({ params, body, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
-        set.status = 401;
-        return { error: "Not authenticated." };
-      }
+    async ({ params, body, cookie: { session }, set }) => {
+      await requireBuildingAccess(session?.value, { kind: "building", id: params.id }, "edit");
 
       const name = body.name.trim();
       if (!name) {
@@ -335,6 +316,7 @@ export const workspaceRoutes = new Elysia()
         canvasSize: body.canvasSize || null,
       });
       if (!sheet) {
+        await sql.removeFiles(sql.SHEET_BUCKET, [pdfKey]);
         set.status = 500;
         return { error: "Failed to save floor." };
       }
@@ -351,12 +333,8 @@ export const workspaceRoutes = new Elysia()
   )
   .post(
     "/sheets/:sheetId/tasks",
-    async ({ params, body, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
-        set.status = 401;
-        return { error: "Not authenticated." };
-      }
+    async ({ params, body, cookie: { session }, set }) => {
+      const { user } = await requireBuildingAccess(session?.value, { kind: "sheet", id: params.sheetId }, "edit");
 
       const name = body.name.trim();
       if (!name) {
@@ -370,7 +348,7 @@ export const workspaceRoutes = new Elysia()
         color: body.color || "#22c55e",
         status: body.status || "open",
         assigned_to: body.assigned_to?.trim() || null,
-        created_by: username,
+        created_by: user.username,
         x_coord: body.x_coord,
         y_coord: body.y_coord,
       });
@@ -395,7 +373,8 @@ export const workspaceRoutes = new Elysia()
   )
   .patch(
     "/tasks/:taskId",
-    async ({ params, body, set }) => {
+    async ({ params, body, cookie: { session }, set }) => {
+      await requireBuildingAccess(session?.value, { kind: "task", id: params.taskId }, "edit");
       const name = body.name.trim();
       if (!name) {
         set.status = 400;
@@ -426,7 +405,8 @@ export const workspaceRoutes = new Elysia()
       }),
     },
   )
-  .delete("/tasks/:taskId", async ({ params, set }) => {
+  .delete("/tasks/:taskId", async ({ params, cookie: { session }, set }) => {
+    await requireBuildingAccess(session?.value, { kind: "task", id: params.taskId }, "edit");
     const deleted = await sql.deleteTaskWithAttachments(params.taskId);
     if (!deleted) {
       set.status = 404;
@@ -434,11 +414,8 @@ export const workspaceRoutes = new Elysia()
     }
     return { deleted: true };
   })
-  .delete("/sheets/:sheetId", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
-      set.status = 401;
-      return { error: "Not authenticated." };
-    }
+  .delete("/sheets/:sheetId", async ({ params, cookie: { session }, set }) => {
+    await requireBuildingAccess(session?.value, { kind: "sheet", id: params.sheetId }, "edit");
     const deleted = await sql.deleteSheet(params.sheetId);
     if (!deleted) {
       set.status = 404;
@@ -446,11 +423,8 @@ export const workspaceRoutes = new Elysia()
     }
     return { deleted: true };
   })
-  .delete("/projects/:id", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
-      set.status = 401;
-      return { error: "Not authenticated." };
-    }
+  .delete("/projects/:id", async ({ params, cookie: { session }, set }) => {
+    await requireBuildingAccess(session?.value, { kind: "building", id: params.id }, "edit");
     const deleted = await sql.deleteProject(params.id);
     if (!deleted) {
       set.status = 404;
@@ -458,11 +432,8 @@ export const workspaceRoutes = new Elysia()
     }
     return { deleted: true };
   })
-  .get("/projects/:id/report-data", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
-      set.status = 401;
-      return { error: "Not authenticated." };
-    }
+  .get("/projects/:id/report-data", async ({ params, cookie: { session }, set }) => {
+    await requireBuildingAccess(session?.value, { kind: "building", id: params.id }, "view");
     const project = await sql.getProject(params.id);
     if (!project) {
       set.status = 404;

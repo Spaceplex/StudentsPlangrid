@@ -1,17 +1,18 @@
 import { Elysia, t } from "elysia";
 import { supabase } from "./db";
+import { requireBuildingAccess } from "./permissions";
 import * as sql from "./sql";
 
 export const mediaRoutes = new Elysia()
-  .get("/tasks/:taskId/media", async ({ params }) => {
+  .get("/tasks/:taskId/media", async ({ params, cookie: { session } }) => {
+    await requireBuildingAccess(session?.value, { kind: "task", id: params.taskId }, "view");
     return await sql.getMediaFromTask(params.taskId);
   })
   .post(
     "/tasks/:taskId/media",
-    async ({ params, body, cookie: { auth_user }, set }) => {
+    async ({ params, body, cookie: { session }, set }) => {
       const taskId = params.taskId;
-      const userEmail =
-        (auth_user?.value as string | undefined) || "anonymous";
+      const { user } = await requireBuildingAccess(session?.value, { kind: "task", id: taskId }, "edit");
       const file = body.file;
 
       await sql.ensureMediaBucket();
@@ -33,13 +34,14 @@ export const mediaRoutes = new Elysia()
 
       const newMedia = await sql.addMedia({
         taskId,
-        uploadedBy: userEmail,
+        uploadedBy: user.username,
         fileKey,
         originalName: file.name,
         mediaType: file.type,
       });
 
       if (!newMedia) {
+        await sql.removeFiles(sql.MEDIA_BUCKET, [fileKey]);
         set.status = 500;
         return { error: "Failed to save attachment metadata." };
       }
