@@ -149,7 +149,7 @@ export const ProjectWorkspacePage = async ({
             data-project-id={project.id}
             data-current-user={currentUser}
           >
-            Report
+            Generate Report
           </button>
           {selectedSheet && pdfUrl ? (
             <button id="btn-create-task" type="button" class="btn btn-primary">
@@ -533,12 +533,20 @@ export const workspaceRoutes = new Elysia()
 
     const sheets = await sql.getSheetsFromProject(project.id);
     const floors = await Promise.all(
-      sheets.map(async (sheet) => ({
-        id: sheet.id,
-        name: sheet.name,
-        pdfUrl: await sql.getSheetPdfUrl(sheet.pdf_key),
-        tasks: await sql.getTasksFromSheet(sheet.id),
-      })),
+      sheets.map(async (sheet) => {
+        const tasks = await sql.getTasksFromSheet(sheet.id);
+        return {
+          id: sheet.id,
+          name: sheet.name,
+          pdfUrl: await sql.getSheetPdfUrl(sheet.pdf_key),
+          tasks: await Promise.all(
+            tasks.map(async (task) => ({
+              ...task,
+              media: await sql.getMediaFromTask(task.id),
+            })),
+          ),
+        };
+      }),
     );
     return { project: { id: project.id, name: project.name }, floors };
   });

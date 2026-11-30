@@ -21,12 +21,76 @@ function pinTextColor(color) {
 const reportStatus = (status) =>
   REPORT_STATUSES.find(([value]) => value === status) || [status, status, "#52525b"];
 
+const isImageMedia = (media) => {
+  const type = (media.media_type || "").toLowerCase();
+  if (type.startsWith("image/")) return true;
+  return /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(
+    media.original_name || media.file_key || "",
+  );
+};
+
+const loadImageElement = (src) =>
+  new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Could not load image"));
+    image.src = src;
+  });
+
+async function loadReportImage(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Could not fetch media");
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const image = await loadImageElement(objectUrl);
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth || image.width;
+    canvas.height = image.naturalHeight || image.height;
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    return {
+      image: canvas.toDataURL("image/jpeg", 0.82),
+      width: canvas.width,
+      height: canvas.height,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function preloadReportMedia(floors) {
+  await Promise.all(
+    floors.flatMap((floor) =>
+      floor.tasks.map(async (task) => {
+        const loaded = await Promise.all(
+          (task.media || []).map(async (item) => {
+            if (!isImageMedia(item)) return item;
+            try {
+              return { ...item, ...(await loadReportImage(item.public_url)) };
+            } catch (error) {
+              console.error(
+                "Could not load report media:",
+                item.original_name,
+                error,
+              );
+              return item;
+            }
+          }),
+        );
+        task.mediaImages = loaded.filter((item) => item.image);
+        task.mediaFiles = loaded.filter((item) => !item.image);
+      }),
+    ),
+  );
+}
+
 async function buildProjectReport(projectId, currentUser) {
   const response = await fetch(
     "/projects/" + encodeURIComponent(projectId) + "/report-data",
   );
   if (!response.ok) throw new Error(await response.text());
   const { project, floors } = await response.json();
+  await preloadReportMedia(floors);
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "pt", format: "letter" });
@@ -167,6 +231,13 @@ async function buildProjectReport(projectId, currentUser) {
 
   // ---- One section per floor ----
   const columns = { number: 0, task: 24, status: 230, assigned: 310, created: 430 };
+  const mediaColumns = 3;
+  const mediaGap = 10;
+  const mediaImageHeight = 82;
+  const mediaCellHeight = mediaImageHeight + 30;
+  const mediaWidth = contentWidth - columns.task - 8;
+  const mediaCellWidth = (mediaWidth - mediaGap * (mediaColumns - 1)) / mediaColumns;
+  const mediaX = margin + columns.task + 4;
 
   const drawTaskHeader = () => {
     doc.setFillColor("#f4f4f5");
@@ -174,6 +245,78 @@ async function buildProjectReport(projectId, currentUser) {
     [["#", "number"], ["Task", "task"], ["Status", "status"], ["Assigned to", "assigned"], ["Created", "created"]]
       .forEach(([label, key]) => text(label, margin + columns[key] + 4, 9, { bold: true, color: "#52525b" }));
     y += 20;
+  };
+
+  const drawTaskMedia = (task, index) => {
+    const images = task.mediaImages || [];
+    const files = task.mediaFiles || [];
+    if (images.length === 0 && files.length === 0) return;
+
+    const continuation = () => {
+      text(`${index + 1}. ${task.name} (continued)`, margin, 10, { bold: true });
+      y += 16;
+    };
+
+    if (ensureSpace(20)) continuation();
+    text("Media", mediaX, 8, { bold: true, color: "#71717a" });
+    y += 12;
+
+    for (let start = 0; start < images.length; start += mediaColumns) {
+      if (ensureSpace(mediaCellHeight)) continuation();
+      const rowTop = y;
+      images.slice(start, start + mediaColumns).forEach((item, col) => {
+        const x = mediaX + col * (mediaCellWidth + mediaGap);
+        const scale = Math.min(
+          mediaCellWidth / item.width,
+          mediaImageHeight / item.height,
+        );
+        const drawWidth = item.width * scale;
+        const drawHeight = item.height * scale;
+        doc.setDrawColor("#e4e4e7");
+        doc.rect(x, rowTop, mediaCellWidth, mediaImageHeight, "S");
+        doc.addImage(
+          item.image,
+          "JPEG",
+          x + (mediaCellWidth - drawWidth) / 2,
+          rowTop + (mediaImageHeight - drawHeight) / 2,
+          drawWidth,
+          drawHeight,
+        );
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor("#52525b");
+        const caption = [
+          item.original_name,
+          item.uploaded_by,
+          new Date(item.created_at).toLocaleDateString(),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        doc.text(
+          doc.splitTextToSize(caption, mediaCellWidth).slice(0, 3),
+          x,
+          rowTop + mediaImageHeight + 9,
+        );
+      });
+      y = rowTop + mediaCellHeight + 4;
+    }
+
+    files.forEach((item) => {
+      if (ensureSpace(14)) continuation();
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor("#52525b");
+      doc.text(
+        doc.splitTextToSize(
+          "Attachment: " + (item.original_name || "file"),
+          mediaWidth,
+        ),
+        mediaX,
+        y,
+      );
+      y += 11;
+    });
+    y += 4;
   };
 
   for (const floor of floors) {
@@ -207,7 +350,13 @@ async function buildProjectReport(projectId, currentUser) {
       const descriptionLines = task.description
         ? doc.splitTextToSize(task.description, contentWidth - columns.task - 8)
         : [];
-      const rowHeight = nameLines.length * 13 + descriptionLines.length * 11 + 12;
+      const hasMedia = (task.mediaImages?.length || 0) + (task.mediaFiles?.length || 0) > 0;
+      const mediaSpace = hasMedia
+        ? 12 +
+          ((task.mediaImages?.length || 0) > 0 ? mediaCellHeight + 4 : 0) +
+          (task.mediaFiles?.length || 0) * 11
+        : 0;
+      const rowHeight = nameLines.length * 13 + descriptionLines.length * 11 + 12 + mediaSpace;
 
       if (ensureSpace(rowHeight)) drawTaskHeader();
       doc.outline.add(floorBookmark, index + 1 + ". " + task.name, { pageNumber: pageNumber() });
@@ -238,6 +387,8 @@ async function buildProjectReport(projectId, currentUser) {
         doc.text(descriptionLines, margin + columns.task + 4, y);
         y += descriptionLines.length * 11;
       }
+
+      drawTaskMedia(task, index);
 
       y = Math.max(y, rowTop + 16);
       doc.setDrawColor("#f4f4f5");
