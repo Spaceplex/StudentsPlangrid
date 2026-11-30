@@ -2,9 +2,9 @@ FROM oven/bun:latest
 
 WORKDIR /app
 
-# Copy package files and install dependencies
-COPY package.json bun.lockb* ./
-RUN bun install --production
+# Copy package files and install production dependencies
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile
 
 # Copy application code
 COPY . .
