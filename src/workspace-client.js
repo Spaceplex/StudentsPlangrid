@@ -316,7 +316,9 @@ async function setupTaskBoard() {
     if (assignee && assignee !== NO_ASSIGNEE && task.assigned_to !== assignee) {
       return false;
     }
-    if (filterMine?.checked && task.assigned_to !== currentUser) return false;
+    if (filterMine?.getAttribute("aria-pressed") === "true" && task.assigned_to !== currentUser) {
+      return false;
+    }
     return true;
   };
 
@@ -368,9 +370,16 @@ async function setupTaskBoard() {
     refreshTaskList();
   };
 
-  [filterSearch, filterStatus, filterAssignee, filterMine, taskSort].forEach((input) =>
+  [filterSearch, filterStatus, filterAssignee, taskSort].forEach((input) =>
     input?.addEventListener("input", applyFilters),
   );
+
+  filterMine?.addEventListener("click", () => {
+    const active = filterMine.getAttribute("aria-pressed") === "true";
+    filterMine.setAttribute("aria-pressed", String(!active));
+    filterMine.classList.toggle("btn-primary", !active);
+    applyFilters();
+  });
 
   const tasksChanged = () => {
     refreshAssigneeOptions();
@@ -785,16 +794,30 @@ async function loadTaskMedia(taskId, container) {
   }
 }
 
+function mediaKind(media) {
+  const type = (media.media_type || "").toLowerCase();
+  if (type.startsWith("image/") || ["image", "png", "jpg", "jpeg", "gif", "webp", "svg"].includes(type)) {
+    return "image";
+  }
+  if (type.startsWith("video/") || ["video", "mp4", "webm", "mov"].includes(type)) {
+    return "video";
+  }
+  const name = (media.original_name || media.file_key || "").toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|bmp|svg|avif|heic)$/.test(name)) return "image";
+  if (/\.(mp4|webm|mov|m4v|ogv)$/.test(name)) return "video";
+  return "file";
+}
+
 function renderMedia(container, media, prepend) {
   const empty = container.querySelector("[data-empty-message]");
   if (empty) empty.remove();
 
-  const mediaType = media.media_type || "";
+  const kind = mediaKind(media);
   const name = media.original_name || "Attachment";
   const frame = "overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950";
   let item;
 
-  if (mediaType.startsWith("video/")) {
+  if (kind === "video") {
     item = makeElement("div", frame);
     const video = makeElement("video", "h-20 w-32 object-cover");
     video.src = media.public_url;
@@ -807,7 +830,7 @@ function renderMedia(container, media, prepend) {
     item.target = "_blank";
     item.rel = "noopener";
     item.title = name;
-    if (mediaType.startsWith("image/")) {
+    if (kind === "image") {
       const image = makeElement("img", "h-20 w-20 object-cover");
       image.src = media.public_url;
       image.alt = name;

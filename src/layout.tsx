@@ -15,12 +15,22 @@ export const escapeHtml = (value: string) =>
     .replace(/"/g, "&quot;");
 
 export const UserChip = ({ name }: { name: string }) => (
-  <span class="inline-flex items-center gap-2 rounded-full border border-zinc-700 p-1 text-sm sm:pr-3 text-zinc-300">
-    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-zinc-950">
-      {escapeHtml(name.slice(0, 1).toUpperCase())}
-    </span>
-    <span class="hidden sm:inline">{escapeHtml(name)}</span>
-  </span>
+  <details class="relative">
+    <summary class="inline-flex cursor-pointer list-none items-center gap-2 rounded-full border border-zinc-700 p-1 text-sm text-zinc-300 transition-colors duration-150 hover:border-zinc-500 hover:bg-zinc-800 sm:pr-3">
+      <span class="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-zinc-950">
+        {escapeHtml(name.slice(0, 1).toUpperCase())}
+      </span>
+      <span class="hidden sm:inline">{escapeHtml(name)}</span>
+      <span class="text-zinc-500">▾</span>
+    </summary>
+    <div class="absolute right-0 z-[1500] mt-2 w-40 rounded-xl border border-zinc-800 bg-zinc-900 p-1 shadow-xl">
+      <form method="post" action="/logout" hx-post="/logout" hx-swap="none">
+        <button type="submit" class="btn btn-ghost w-full justify-start">
+          Log out
+        </button>
+      </form>
+    </div>
+  </details>
 );
 
 export const BaseHtml =({ children, head = "", title }: BaseHtmlProps) => `

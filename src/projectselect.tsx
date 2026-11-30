@@ -3,32 +3,50 @@ import * as elements from "typed-html";
 import { BaseHtml, UserChip, escapeHtml } from "./layout";
 import * as sql from "./sql";
 
-export const ProjectList = async () => {
-  const projects = await sql.getProjects();
-
-  return (
-    <div id="project-list" class="mt-4 grid gap-3 sm:grid-cols-2">
-      {projects.length === 0 ? (
-        <p class="muted col-span-full rounded-xl border border-dashed border-zinc-800 p-8 text-center">
-          No buildings yet. Add one to get started.
-        </p>
-      ) : (
-        projects
-          .map((proj) => (
-            <a
-              href={`/projects/${proj.id}`}
-              class="card group flex items-center justify-between px-5 py-4 transition-colors duration-150 hover:border-zinc-600 hover:bg-zinc-800/60"
+export const ProjectList = ({
+  projects,
+  isAdmin,
+}: {
+  projects: sql.Project[];
+  isAdmin: boolean;
+}) => (
+  <div id="project-list" class="mt-4 grid gap-3 sm:grid-cols-2">
+    {projects.length === 0 ? (
+      <p class="muted col-span-full rounded-xl border border-dashed border-zinc-800 p-8 text-center">
+        No buildings yet. Add one to get started.
+      </p>
+    ) : (
+      projects.map((proj) => (
+        <div class="card flex items-center gap-1 px-2 py-1 transition-colors duration-150 hover:border-zinc-600">
+          {isAdmin ? (
+            <button
+              type="button"
+              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-zinc-400 transition-colors duration-150 hover:bg-zinc-800 hover:text-zinc-100"
+              aria-label={`Add a contractor to ${escapeHtml(proj.name)}`}
+              title="Add contractor"
+              hx-get={`/projects/${proj.id}/members`}
+              hx-target="#member-dialog"
+              hx-swap="innerHTML"
             >
-              <span class="truncate font-medium">{escapeHtml(proj.name)}</span>
-              <span class="text-zinc-500 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-accent">
-                →
-              </span>
-            </a>
-          ))
-      )}
-    </div>
-  );
-};
+              ⋮
+            </button>
+          ) : (
+            ""
+          )}
+          <a
+            href={`/projects/${proj.id}`}
+            class="group flex flex-1 items-center justify-between gap-2 rounded-lg px-3 py-2.5 transition-colors duration-150 hover:bg-zinc-800/60"
+          >
+            <span class="truncate font-medium">{escapeHtml(proj.name)}</span>
+            <span class="text-zinc-500 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-accent">
+              →
+            </span>
+          </a>
+        </div>
+      ))
+    )}
+  </div>
+);
 
 export const NewProjectButton = () => (
   <div id="new-project-container" class="flex justify-end">
@@ -43,7 +61,115 @@ export const NewProjectButton = () => (
   </div>
 );
 
-export const ProjectSelectPage = async ({ currentUser }: { currentUser: string }) => (
+export const MemberDialog = ({
+  project,
+  members,
+  contractors,
+  message = "",
+  error = "",
+}: {
+  project: sql.Project;
+  members: sql.ProjectMember[];
+  contractors: sql.User[];
+  message?: string;
+  error?: string;
+}) => (
+  <div
+    class="fixed inset-0 z-[2000] flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-sm"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="member-dialog-title"
+  >
+    <div class="card w-full max-w-md p-5">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 id="member-dialog-title" class="text-lg font-semibold">
+            Project access
+          </h2>
+          <p class="muted mt-0.5">{escapeHtml(project.name)}</p>
+        </div>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="Close"
+          hx-get="/projects/members/empty"
+          hx-target="#member-dialog"
+          hx-swap="innerHTML"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="mt-5">
+        <h3 class="section-title">Contractors</h3>
+        {members.length === 0 ? (
+          <p class="muted mt-2">No contractors assigned yet.</p>
+        ) : (
+          <ul class="mt-2 flex flex-col gap-1.5">
+            {members.map((member) => (
+              <li class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 px-3 py-2">
+                <span class="truncate text-sm">{escapeHtml(member.name)}</span>
+                <span class="badge">{escapeHtml(member.umbc_id)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <form
+        class="mt-5 flex flex-col gap-2"
+        hx-post={`/projects/${project.id}/members`}
+        hx-target="#member-dialog"
+        hx-swap="innerHTML"
+      >
+        <label class="flex flex-col gap-1.5">
+          <span class="label">Add contractor</span>
+          <select class="input" name="userId" required>
+            <option value="">Select a contractor</option>
+            {contractors.map((contractor) => (
+              <option value={contractor.id}>
+                {escapeHtml(contractor.name)} ({escapeHtml(contractor.umbc_id)})
+              </option>
+            ))}
+          </select>
+        </label>
+        {error ? <p class="text-sm text-red-400">{error}</p> : ""}
+        {message ? <p class="text-sm text-emerald-400">{message}</p> : ""}
+        {contractors.length === 0 ? (
+          <p class="muted">No contractors are available to add.</p>
+        ) : (
+          <button type="submit" class="btn btn-primary">
+            Add to project
+          </button>
+        )}
+      </form>
+
+      <div class="mt-5 border-t border-zinc-800 pt-4">
+        <h3 class="section-title">Danger zone</h3>
+        <button
+          type="button"
+          class="btn btn-danger mt-2 w-full"
+          hx-delete={`/projects/${project.id}/admin`}
+          hx-target="#member-dialog"
+          hx-swap="innerHTML"
+          hx-confirm={`Delete "${escapeHtml(project.name)}"? Its floors, tasks and media will also be deleted.`}
+        >
+          Delete building
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
+export const ProjectSelectPage = async ({
+  currentUser,
+  projects,
+  isAdmin,
+}: {
+  currentUser: string;
+  projects: sql.Project[];
+  isAdmin: boolean;
+}) => (
   <BaseHtml title="Buildings">
     <body class="min-h-screen">
       <header class="border-b border-zinc-800 bg-zinc-900/60">
@@ -61,20 +187,56 @@ export const ProjectSelectPage = async ({ currentUser }: { currentUser: string }
 
         {/* WRAPPER ADDED HERE SO HTMX HAS A MATCHING TARGET ON PAGE LOAD */}
         <div id="project-section">
-          <NewProjectButton />
-          {await ProjectList()}
+          {isAdmin ? <NewProjectButton /> : ""}
+          <ProjectList projects={projects} isAdmin={isAdmin} />
         </div>
+        <div id="member-dialog"></div>
       </main>
     </body>
   </BaseHtml>
 );
 
+const getSessionUser = async (cookieValue?: string) => {
+  if (!cookieValue) return null;
+  return await sql.getUserById(cookieValue);
+};
+
+const projectsForUser = async (user: sql.User): Promise<sql.Project[]> =>
+  user.role === "admin"
+    ? await sql.getProjects()
+    : await sql.getProjectsForUser(user.id);
+
+const loadDialog = async (
+  project: sql.Project,
+  message = "",
+  error = "",
+) => {
+  const members = await sql.getProjectMembers(project.id);
+  const memberIds = new Set(members.map((member) => member.user_id));
+  const contractors = (await sql.getUsersByRole("contractor")).filter(
+    (contractor) => !memberIds.has(contractor.id),
+  );
+  return (
+    <MemberDialog
+      project={project}
+      members={members}
+      contractors={contractors}
+      message={message}
+      error={error}
+    />
+  );
+};
+
 export const projectRoutes = new Elysia()
   .get("/projects", async ({ cookie: { auth_user }, redirect }) => {
-    const username = auth_user.value;
-    if (!username) return redirect("/");
+    const user = await getSessionUser(auth_user?.value as string | undefined);
+    if (!user) return redirect("/");
 
-    return await ProjectSelectPage({ currentUser: username });
+    return await ProjectSelectPage({
+      currentUser: user.name,
+      projects: await projectsForUser(user),
+      isAdmin: user.role === "admin",
+    });
   })
 
   .get("/projects/new-form", () => (
@@ -101,17 +263,31 @@ export const projectRoutes = new Elysia()
 
   .post(
     "/projects",
-    async ({ body }) => {
+    async ({ body, cookie: { auth_user }, set }) => {
+      const user = await getSessionUser(auth_user?.value as string | undefined);
+      if (!user) {
+        set.status = 401;
+        return "";
+      }
+
       const projectName = body.name.trim();
       let errorMessage: string | null = null;
-      if (projectName && !(await sql.addProject(projectName))) {
-        errorMessage = "Could not save project. Please try again.";
+      if (projectName) {
+        const project = await sql.addProject(projectName);
+        if (!project) {
+          errorMessage = "Could not save project. Please try again.";
+        } else if (user.role === "contractor") {
+          await sql.addProjectMember(project.id, user.id);
+        }
       }
       return (
         <div id="project-section">
-          <NewProjectButton />
+          {user.role === "admin" ? <NewProjectButton /> : ""}
           {errorMessage && <p class="mt-3 text-sm text-red-400">{errorMessage}</p>}
-          {await ProjectList()}
+          <ProjectList
+            projects={await projectsForUser(user)}
+            isAdmin={user.role === "admin"}
+          />
         </div>
       );
     },
@@ -119,5 +295,85 @@ export const projectRoutes = new Elysia()
       body: t.Object({
         name: t.String(),
       }),
+    }
+  )
+
+  .get("/projects/members/empty", () => "")
+
+  .get("/projects/:id/members", async ({ params, cookie: { auth_user }, set }) => {
+    const user = await getSessionUser(auth_user?.value as string | undefined);
+    if (!user || user.role !== "admin") {
+      set.status = 403;
+      return <p class="text-sm text-red-400">Only admins can manage project access.</p>;
+    }
+
+    const project = await sql.getProject(params.id);
+    if (!project) {
+      set.status = 404;
+      return <p class="text-sm text-red-400">Project not found.</p>;
+    }
+
+    return await loadDialog(project);
+  })
+
+  .post(
+    "/projects/:id/members",
+    async ({ params, body, cookie: { auth_user }, set }) => {
+      const user = await getSessionUser(auth_user?.value as string | undefined);
+      if (!user || user.role !== "admin") {
+        set.status = 403;
+        return <p class="text-sm text-red-400">Only admins can manage project access.</p>;
+      }
+
+      const project = await sql.getProject(params.id);
+      if (!project) {
+        set.status = 404;
+        return <p class="text-sm text-red-400">Project not found.</p>;
+      }
+
+      const contractor = await sql.getUserById(body.userId);
+      if (!contractor || contractor.role !== "contractor") {
+        return await loadDialog(project, "", "Select a valid contractor.");
+      }
+
+      if (!(await sql.addProjectMember(project.id, contractor.id))) {
+        return await loadDialog(project, "", "Could not add contractor. Please try again.");
+      }
+
+      return await loadDialog(project, `${contractor.name} was added to the project.`);
+    },
+    {
+      body: t.Object({
+        userId: t.String(),
+      }),
+    }
+  )
+
+  .delete(
+    "/projects/:id/admin",
+    async ({ params, cookie: { auth_user }, set }) => {
+      const user = await getSessionUser(auth_user?.value as string | undefined);
+      if (!user || user.role !== "admin") {
+        set.status = 403;
+        return <p class="text-sm text-red-400">Only admins can delete buildings.</p>;
+      }
+
+      const project = await sql.getProject(params.id);
+      if (!project) {
+        set.status = 404;
+        return <p class="text-sm text-red-400">Project not found.</p>;
+      }
+
+      if (!(await sql.deleteProject(project.id))) {
+        set.status = 500;
+        return <p class="text-sm text-red-400">Could not delete the building. Please try again.</p>;
+      }
+
+      return (
+        <div id="project-section" hx-swap-oob="true">
+          <NewProjectButton />
+          <ProjectList projects={await projectsForUser(user)} isAdmin={true} />
+        </div>
+      );
     }
   );

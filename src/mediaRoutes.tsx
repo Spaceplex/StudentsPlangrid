@@ -10,8 +10,10 @@ export const mediaRoutes = new Elysia()
     "/tasks/:taskId/media",
     async ({ params, body, cookie: { auth_user }, set }) => {
       const taskId = params.taskId;
-      const userEmail =
-        (auth_user?.value as string | undefined) || "anonymous";
+      const user = await sql.getUserById(
+        (auth_user?.value as string | undefined) || "",
+      );
+      const uploadedBy = user?.name || "anonymous";
       const file = body.file;
 
       await sql.ensureMediaBucket();
@@ -33,7 +35,7 @@ export const mediaRoutes = new Elysia()
 
       const newMedia = await sql.addMedia({
         taskId,
-        uploadedBy: userEmail,
+        uploadedBy,
         fileKey,
         originalName: file.name,
         mediaType: file.type,

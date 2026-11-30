@@ -29,7 +29,7 @@ const SheetList = ({
   </nav>
 );
 
-const FilterBar = () => (
+const FilterBar = ({ showMineToggle }: { showMineToggle: boolean }) => (
   <div class="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-4 py-3">
     <input
       id="filter-search"
@@ -47,10 +47,19 @@ const FilterBar = () => (
     <select id="filter-assignee" class="input w-auto" aria-label="Filter by assignee">
       <option value="">Anyone</option>
     </select>
-    <label class="flex items-center gap-2 px-1 text-sm text-zinc-300">
-      <input id="filter-mine" type="checkbox" class="accent-amber-500" />
-      Mine only
-    </label>
+    {showMineToggle ? (
+      <button
+        id="filter-mine"
+        type="button"
+        class="btn btn-sm"
+        aria-pressed="false"
+        title="Show only tasks assigned to me"
+      >
+        My tasks
+      </button>
+    ) : (
+      ""
+    )}
     <span id="filter-count" class="muted ml-auto" />
   </div>
 );
@@ -103,6 +112,7 @@ const ReportView = () => (
 
 export const ProjectWorkspacePage = async ({
   currentUser,
+  isContractor,
   project,
   sheets,
   selectedSheet,
@@ -110,6 +120,7 @@ export const ProjectWorkspacePage = async ({
   tasks,
 }: {
   currentUser: string;
+  isContractor: boolean;
   project: sql.Project;
   sheets: sql.Sheet[];
   selectedSheet?: sql.Sheet;
@@ -215,7 +226,7 @@ export const ProjectWorkspacePage = async ({
           ) : (
             ""
           )}
-          {selectedSheet && pdfUrl ? <FilterBar /> : ""}
+          {selectedSheet && pdfUrl ? <FilterBar showMineToggle={isContractor} /> : ""}
 
           <section class="relative min-h-0 flex-1 bg-zinc-950 p-2">
             {selectedSheet ? (
@@ -268,12 +279,18 @@ export const ProjectWorkspacePage = async ({
   </BaseHtml>
 );
 
+const sessionUser = async (cookieValue?: string) =>
+  cookieValue ? await sql.getUserById(cookieValue) : null;
+
+const canAccessProject = async (user: sql.User, projectId: string) =>
+  user.role === "admin" || (await sql.isProjectMember(projectId, user.id));
+
 export const workspaceRoutes = new Elysia()
   .get(
     "/projects/:id",
     async ({ params, query, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
+      const user = await sessionUser(auth_user?.value as string | undefined);
+      if (!user) {
         set.redirect = "/";
         return "";
       }
@@ -285,6 +302,11 @@ export const workspaceRoutes = new Elysia()
         return <p>Project not found.</p>;
       }
 
+      if (!(await canAccessProject(user, project.id))) {
+        set.status = 403;
+        return <p>You do not have access to this project.</p>;
+      }
+
       const sheets = await sql.getSheetsFromProject(project.id);
       const selectedSheet = sheets.find((sheet) => sheet.id === query.sheet);
       const [pdfUrl, tasks] = await Promise.all([
@@ -293,7 +315,8 @@ export const workspaceRoutes = new Elysia()
       ]);
 
       return await ProjectWorkspacePage({
-        currentUser: username,
+        currentUser: user.name,
+        isContractor: user.role === "contractor",
         project,
         sheets,
         selectedSheet,
@@ -305,8 +328,8 @@ export const workspaceRoutes = new Elysia()
   .post(
     "/projects/:id/sheets",
     async ({ params, body, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
+      const user = await sessionUser(auth_user?.value as string | undefined);
+      if (!user) {
         set.status = 401;
         return { error: "Not authenticated." };
       }
@@ -321,6 +344,10 @@ export const workspaceRoutes = new Elysia()
       if (!project) {
         set.status = 404;
         return { error: "Project not found." };
+      }
+      if (!(await canAccessProject(user, project.id))) {
+        set.status = 403;
+        return { error: "You do not have access to this project." };
       }
 
       const pdfKey = await sql.uploadSheetPdf(project.id, body.file);
@@ -352,8 +379,8 @@ export const workspaceRoutes = new Elysia()
   .post(
     "/sheets/:sheetId/tasks",
     async ({ params, body, cookie: { auth_user }, set }) => {
-      const username = auth_user?.value as string | undefined;
-      if (!username) {
+      const user = await sessionUser(auth_user?.value as string | undefined);
+      if (!user) {
         set.status = 401;
         return { error: "Not authenticated." };
       }
@@ -364,13 +391,23 @@ export const workspaceRoutes = new Elysia()
         return { error: "Task name is required." };
       }
 
+      const sheet = await sql.getSheetById(params.sheetId);
+      if (!sheet) {
+        set.status = 404;
+        return { error: "Floor not found." };
+      }
+      if (!(await canAccessProject(user, sheet.building_id))) {
+        set.status = 403;
+        return { error: "You do not have access to this project." };
+      }
+
       const task = await sql.createTask(params.sheetId, {
         name,
         description: body.description?.trim() ?? "",
         color: body.color || "#22c55e",
         status: body.status || "open",
         assigned_to: body.assigned_to?.trim() || null,
-        created_by: username,
+        created_by: user.name,
         x_coord: body.x_coord,
         y_coord: body.y_coord,
       });
@@ -435,9 +472,19 @@ export const workspaceRoutes = new Elysia()
     return { deleted: true };
   })
   .delete("/sheets/:sheetId", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
+    const user = await sessionUser(auth_user?.value as string | undefined);
+    if (!user) {
       set.status = 401;
       return { error: "Not authenticated." };
+    }
+    const sheet = await sql.getSheetById(params.sheetId);
+    if (!sheet) {
+      set.status = 404;
+      return { error: "Floor not found or could not be deleted." };
+    }
+    if (!(await canAccessProject(user, sheet.building_id))) {
+      set.status = 403;
+      return { error: "You do not have access to this project." };
     }
     const deleted = await sql.deleteSheet(params.sheetId);
     if (!deleted) {
@@ -447,9 +494,19 @@ export const workspaceRoutes = new Elysia()
     return { deleted: true };
   })
   .delete("/projects/:id", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
+    const user = await sessionUser(auth_user?.value as string | undefined);
+    if (!user) {
       set.status = 401;
       return { error: "Not authenticated." };
+    }
+    const project = await sql.getProject(params.id);
+    if (!project) {
+      set.status = 404;
+      return { error: "Building not found or could not be deleted." };
+    }
+    if (!(await canAccessProject(user, project.id))) {
+      set.status = 403;
+      return { error: "You do not have access to this project." };
     }
     const deleted = await sql.deleteProject(params.id);
     if (!deleted) {
@@ -459,7 +516,8 @@ export const workspaceRoutes = new Elysia()
     return { deleted: true };
   })
   .get("/projects/:id/report-data", async ({ params, cookie: { auth_user }, set }) => {
-    if (!auth_user?.value) {
+    const user = await sessionUser(auth_user?.value as string | undefined);
+    if (!user) {
       set.status = 401;
       return { error: "Not authenticated." };
     }
@@ -467,6 +525,10 @@ export const workspaceRoutes = new Elysia()
     if (!project) {
       set.status = 404;
       return { error: "Project not found." };
+    }
+    if (!(await canAccessProject(user, project.id))) {
+      set.status = 403;
+      return { error: "You do not have access to this project." };
     }
 
     const sheets = await sql.getSheetsFromProject(project.id);

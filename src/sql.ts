@@ -41,15 +41,203 @@ export interface Media {
   created_at: string;
 }
 
-export async function addProject(projectName: string): Promise<boolean> {
+export type UserRole = "admin" | "contractor";
+
+export interface User {
+  id: string;
+  umbc_id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface UserWithPassword extends User {
+  password_hash: string;
+}
+
+export async function findUserByLogin(
+  login: string,
+): Promise<UserWithPassword | null> {
+  const cleaned = login.trim();
+  if (!cleaned) return null;
+
+  const byEmail = await supabase
+    .from("users")
+    .select("*")
+    .eq("email", cleaned.toLowerCase())
+    .maybeSingle();
+  if (byEmail.error) {
+    console.error("Failed to look up user by email:", byEmail.error.message);
+    return null;
+  }
+  if (byEmail.data) return byEmail.data;
+
+  const byUmbcId = await supabase
+    .from("users")
+    .select("*")
+    .eq("umbc_id", cleaned)
+    .maybeSingle();
+  if (byUmbcId.error) {
+    console.error("Failed to look up user by UMBC ID:", byUmbcId.error.message);
+    return null;
+  }
+  return byUmbcId.data ?? null;
+}
+
+export async function addUser(user: {
+  umbcId: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  role: UserRole;
+}): Promise<{ user?: User; error?: string }> {
+  const { data, error } = await supabase
+    .from("users")
+    .insert([
+      {
+        umbc_id: user.umbcId,
+        name: user.name,
+        email: user.email,
+        password_hash: user.passwordHash,
+        role: user.role,
+      },
+    ])
+    .select("id, umbc_id, name, email, role, created_at")
+    .single();
+
+  if (error || !data) {
+    if (error?.code === "23505") {
+      return { error: "An account with that email or UMBC ID already exists." };
+    }
+    console.error("Failed to create user:", error?.message);
+    return { error: "Could not create account. Please try again." };
+  }
+  return { user: data };
+}
+
+export async function getUserById(id: string): Promise<User | null> {
+  if (!id) return null;
+  const { data, error } = await supabase
+    .from("users")
+    .select("id, umbc_id, name, email, role, created_at")
+    .eq("id", id)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data;
+}
+
+export async function getUsersByRole(role: UserRole): Promise<User[]> {
+  const { data, error } = await supabase
+    .from("users")
+    .select("id, umbc_id, name, email, role, created_at")
+    .eq("role", role)
+    .order("name");
+  if (error || !data) return [];
+  return data;
+}
+
+export interface ProjectMember {
+  id: string;
+  project_id: string;
+  user_id: string;
+  umbc_id: string;
+  name: string;
+  email: string;
+}
+
+export async function getProjectMembers(
+  projectId: string,
+): Promise<ProjectMember[]> {
+  const { data, error } = await supabase
+    .from("project_members")
+    .select("id, project_id, user_id")
+    .eq("project_id", projectId);
+  if (error || !data || data.length === 0) return [];
+
+  const userIds = data.map((member) => member.user_id);
+  const { data: users, error: usersError } = await supabase
+    .from("users")
+    .select("id, umbc_id, name, email")
+    .in("id", userIds);
+  if (usersError || !users) return [];
+
+  const usersById = new Map(users.map((user) => [user.id, user]));
+  return data.flatMap((member) => {
+    const user = usersById.get(member.user_id);
+    if (!user) return [];
+    return [
+      {
+        id: member.id,
+        project_id: member.project_id,
+        user_id: member.user_id,
+        umbc_id: user.umbc_id,
+        name: user.name,
+        email: user.email,
+      },
+    ];
+  });
+}
+
+export async function isProjectMember(
+  projectId: string,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("project_members")
+    .select("id")
+    .eq("project_id", projectId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  return !error && !!data;
+}
+
+export async function addProjectMember(
+  projectId: string,
+  userId: string,
+): Promise<boolean> {
   const { error } = await supabase
-    .from("buildings")
-    .insert([{ name: projectName }]);
+    .from("project_members")
+    .upsert([{ project_id: projectId, user_id: userId }], {
+      onConflict: "project_id,user_id",
+      ignoreDuplicates: true,
+    });
   if (error) {
-    console.error("Failed to add project:", error.message);
+    console.error("Failed to add project member:", error.message);
     return false;
   }
   return true;
+}
+
+export async function getProjectsForUser(userId: string): Promise<Project[]> {
+  const { data, error } = await supabase
+    .from("project_members")
+    .select("project_id")
+    .eq("user_id", userId);
+  if (error || !data || data.length === 0) return [];
+
+  const { data: projects, error: projectsError } = await supabase
+    .from("buildings")
+    .select("*")
+    .in(
+      "id",
+      data.map((member) => member.project_id),
+    );
+  if (projectsError || !projects) return [];
+  return projects;
+}
+
+export async function addProject(projectName: string): Promise<Project | null> {
+  const { data, error } = await supabase
+    .from("buildings")
+    .insert([{ name: projectName }])
+    .select("*")
+    .single();
+  if (error || !data) {
+    console.error("Failed to add project:", error?.message);
+    return null;
+  }
+  return data;
 }
 
 export async function getProjects(): Promise<Project[]> {
@@ -76,6 +264,16 @@ export async function getSheetsFromProject(buildingId: string): Promise<Sheet[]>
     .select("*")
     .eq("building_id", buildingId);
   if (error || !data) return [];
+  return data;
+}
+
+export async function getSheetById(sheetId: string): Promise<Sheet | null> {
+  const { data, error } = await supabase
+    .from("sheets")
+    .select("*")
+    .eq("id", sheetId)
+    .maybeSingle();
+  if (error || !data) return null;
   return data;
 }
 
@@ -188,6 +386,19 @@ export async function updateTask(
 }
 
 export const MEDIA_BUCKET = "task-media";
+const MEDIA_URL_TTL = 60 * 60;
+
+const mediaUrl = async (fileKey: string): Promise<string> => {
+  const { data, error } = await supabase.storage
+    .from(MEDIA_BUCKET)
+    .createSignedUrl(fileKey, MEDIA_URL_TTL);
+  if (data?.signedUrl) return data.signedUrl;
+  if (error) console.error("Failed to sign media URL:", error.message);
+  const { data: publicData } = supabase.storage
+    .from(MEDIA_BUCKET)
+    .getPublicUrl(fileKey);
+  return publicData.publicUrl;
+};
 
 let mediaBucketReady: Promise<void> | null = null;
 export const ensureMediaBucket = () =>
@@ -228,14 +439,9 @@ export async function addMedia(attachment: {
 
   if (error || !data) return null;
 
-  // Retrieve public CDN URL from Supabase Storage
-  const { data: urlData } = supabase.storage
-    .from("task-media")
-    .getPublicUrl(attachment.fileKey);
-
   return {
     ...data,
-    public_url: urlData.publicUrl,
+    public_url: await mediaUrl(attachment.fileKey),
   };
 }
 export async function getMediaFromTask(taskId: string): Promise<Media[]> {
@@ -245,18 +451,14 @@ export async function getMediaFromTask(taskId: string): Promise<Media[]> {
     .select("*")
     .eq("task_id", taskId);
 
-  if (error || !data) return[];
+  if (error || !data) return [];
 
-  return data.map((item) => {
-    const { data: urlData } = supabase.storage
-      .from("task-media")
-      .getPublicUrl(item.file_key);
-
-    return {
+  return Promise.all(
+    data.map(async (item) => ({
       ...item,
-      public_url: urlData.publicUrl,
-    };
-  });
+      public_url: await mediaUrl(item.file_key),
+    })),
+  );
 }
 
 async function removeFiles(bucket: string, keys: string[]): Promise<boolean> {
