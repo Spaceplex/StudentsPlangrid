@@ -68,6 +68,14 @@
     @apply bg-zinc-800 font-medium text-accent;
   }
 
+  .tab {
+    @apply -mb-px border-b-2 border-transparent px-3 py-2 text-sm text-zinc-400 transition-colors duration-150 hover:text-zinc-100;
+  }
+
+  .tab[aria-selected="true"] {
+    @apply border-accent font-medium text-zinc-100;
+  }
+
   .badge {
     @apply inline-flex items-center rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300;
   }

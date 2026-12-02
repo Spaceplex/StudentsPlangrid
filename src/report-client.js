@@ -1,5 +1,5 @@
 // ZO447-44: builds the project report as a PDF in the browser (jsPDF) and
-// returns a blob URL that the workspace shows in an iframe.
+// returns it as a Blob that the workspace shows in the Report tab.
 // Bookmarks: Summary, one per floor, and one per task under its floor.
 // Uses renderPdfToCanvas() from workspace-client.js for the floor plans.
 
@@ -238,6 +238,7 @@ async function buildProjectReport(projectId, currentUser) {
   const mediaWidth = contentWidth - columns.task - 8;
   const mediaCellWidth = (mediaWidth - mediaGap * (mediaColumns - 1)) / mediaColumns;
   const mediaX = margin + columns.task + 4;
+  const closeUpSize = 110;
 
   const drawTaskHeader = () => {
     doc.setFillColor("#f4f4f5");
@@ -340,7 +341,8 @@ async function buildProjectReport(projectId, currentUser) {
       continue;
     }
 
-    ensureSpace(60);
+    // Keep the header on the same page as the first task and its close-up.
+    ensureSpace(60 + closeUpSize);
     drawTaskHeader();
 
     floor.tasks.forEach((task, index) => {
@@ -350,13 +352,15 @@ async function buildProjectReport(projectId, currentUser) {
       const descriptionLines = task.description
         ? doc.splitTextToSize(task.description, contentWidth - columns.task - 8)
         : [];
+      const closeUpSpace = task.closeUp ? closeUpSize + 8 : 0;
       const hasMedia = (task.mediaImages?.length || 0) + (task.mediaFiles?.length || 0) > 0;
       const mediaSpace = hasMedia
         ? 12 +
           ((task.mediaImages?.length || 0) > 0 ? mediaCellHeight + 4 : 0) +
           (task.mediaFiles?.length || 0) * 11
         : 0;
-      const rowHeight = nameLines.length * 13 + descriptionLines.length * 11 + 12 + mediaSpace;
+      const rowHeight =
+        nameLines.length * 13 + descriptionLines.length * 11 + 12 + closeUpSpace + mediaSpace;
 
       if (ensureSpace(rowHeight)) drawTaskHeader();
       doc.outline.add(floorBookmark, index + 1 + ". " + task.name, { pageNumber: pageNumber() });
@@ -388,6 +392,13 @@ async function buildProjectReport(projectId, currentUser) {
         y += descriptionLines.length * 11;
       }
 
+      if (task.closeUp) {
+        doc.setDrawColor("#e4e4e7");
+        doc.rect(mediaX, y, closeUpSize, closeUpSize, "S");
+        doc.addImage(task.closeUp, "JPEG", mediaX, y, closeUpSize, closeUpSize);
+        y += closeUpSpace;
+      }
+
       drawTaskMedia(task, index);
 
       y = Math.max(y, rowTop + 16);
@@ -408,7 +419,7 @@ async function buildProjectReport(projectId, currentUser) {
     doc.text("Page " + i + " of " + total, pageWidth - margin, pageHeight - 24, { align: "right" });
   }
 
-  return URL.createObjectURL(doc.output("blob"));
+  return doc.output("blob");
 }
 
 // Renders a floor plan with numbered pins that match the task table.
@@ -430,6 +441,18 @@ async function reportPlanImage(pdfUrl, tasks) {
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(String(index + 1), task.x_coord, task.y_coord + 1);
+  });
+
+  // A square crop around each pin, kept inside the plan's edges.
+  const size = Math.round(Math.min(canvas.width, canvas.height) / 4);
+  tasks.forEach((task) => {
+    const left = Math.max(0, Math.min(canvas.width - size, task.x_coord - size / 2));
+    const top = Math.max(0, Math.min(canvas.height - size, task.y_coord - size / 2));
+    const crop = document.createElement("canvas");
+    crop.width = size;
+    crop.height = size;
+    crop.getContext("2d").drawImage(canvas, left, top, size, size, 0, 0, size, size);
+    task.closeUp = crop.toDataURL("image/jpeg", 0.85);
   });
 
   return {

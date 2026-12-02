@@ -166,45 +166,77 @@ async function deleteAndRedirect(button, question, url, redirectTo) {
   }
 }
 
+// Keeps the last generated report for each account and project in this
+// browser, so the Report tab can show it again after a reload.
+function reportStore(mode, run) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("plangrid-reports", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("reports");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = run(open.result.transaction("reports", mode).objectStore("reports"));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    };
+  });
+}
+
 function setupReport() {
   const button = document.getElementById("btn-report");
-  const view = document.getElementById("report-view");
   const frame = document.getElementById("report-frame");
   const status = document.getElementById("report-status");
-  const closeButton = document.getElementById("btn-report-close");
-  if (!button || !view || !frame) return;
+  const tabs = document.querySelectorAll("[data-tab]");
+  if (!button || !frame) return;
 
+  const key = button.dataset.reportKey;
   let reportUrl = null;
 
-  const close = () => {
-    view.classList.add("hidden");
-    frame.removeAttribute("src");
-    if (reportUrl) URL.revokeObjectURL(reportUrl);
-    reportUrl = null;
+  const showTab = (id) => {
+    tabs.forEach((tab) => {
+      const selected = tab.dataset.tab === id;
+      tab.setAttribute("aria-selected", String(selected));
+      document.getElementById(tab.dataset.tab).classList.toggle("hidden", !selected);
+      document.getElementById(tab.dataset.tab).classList.toggle("flex", selected);
+    });
+    // Leaflet needs to re-measure the map after it was hidden.
+    if (id === "plan-tab") window.dispatchEvent(new Event("resize"));
   };
 
+  const showReport = (report) => {
+    if (reportUrl) URL.revokeObjectURL(reportUrl);
+    reportUrl = URL.createObjectURL(report.blob);
+    frame.src = reportUrl;
+    frame.classList.remove("hidden");
+    status.textContent =
+      "Generated " + new Date(report.createdAt).toLocaleString() +
+      ". Use the bookmarks sidebar to jump to a floor or task.";
+  };
+
+  tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+
+  reportStore("readonly", (store) => store.get(key))
+    .then((report) => report && showReport(report))
+    .catch((error) => console.error("Could not load saved report:", error));
+
   button.addEventListener("click", async () => {
-    view.classList.remove("hidden");
+    showTab("report-tab");
     status.textContent = "Building report...";
     button.disabled = true;
     try {
-      reportUrl = await buildProjectReport(
-        button.dataset.projectId,
-        button.dataset.currentUser,
+      const report = {
+        blob: await buildProjectReport(button.dataset.projectId, button.dataset.currentUser),
+        createdAt: Date.now(),
+      };
+      showReport(report);
+      await reportStore("readwrite", (store) => store.put(report, key)).catch((error) =>
+        console.error("Could not save report:", error),
       );
-      frame.src = reportUrl;
-      status.textContent = "Use the bookmarks sidebar to jump to a floor or task.";
     } catch (error) {
       console.error("Failed to build report:", error);
       status.textContent = "Could not build the report.";
     } finally {
       button.disabled = false;
     }
-  });
-
-  closeButton?.addEventListener("click", close);
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !view.classList.contains("hidden")) close();
   });
 }
 

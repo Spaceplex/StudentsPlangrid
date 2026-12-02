@@ -87,31 +87,18 @@ const TaskPanel = () => (
   </aside>
 );
 
-const ReportView = () => (
-  <div
-    id="report-view"
-    class="fixed inset-0 z-[2000] hidden bg-zinc-950/80 p-4 backdrop-blur-sm"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="report-title"
-  >
-    <div class="card mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden">
-      <header class="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
-        <div>
-          <h2 id="report-title" class="font-semibold">Project report</h2>
-          <p id="report-status" class="muted">Building report...</p>
-        </div>
-        <button id="btn-report-close" type="button" class="btn">
-          Close
-        </button>
-      </header>
-      <iframe id="report-frame" title="Project report" class="w-full flex-1 bg-zinc-800"></iframe>
-    </div>
+const ReportTab = () => (
+  <div id="report-tab" class="hidden min-h-0 flex-1 flex-col">
+    <p id="report-status" class="muted border-b border-zinc-800 px-4 py-3">
+      No report yet. Click Generate Report to make one.
+    </p>
+    <iframe id="report-frame" title="Project report" class="hidden min-h-[60vh] w-full flex-1 bg-zinc-800"></iframe>
   </div>
 );
 
 export const ProjectWorkspacePage = async ({
   currentUser,
+  reportKey,
   isContractor,
   isAdmin,
   project,
@@ -121,6 +108,7 @@ export const ProjectWorkspacePage = async ({
   tasks,
 }: {
   currentUser: string;
+  reportKey: string;
   isContractor: boolean;
   isAdmin: boolean;
   project: sql.Project;
@@ -150,6 +138,7 @@ export const ProjectWorkspacePage = async ({
             class="btn"
             data-project-id={project.id}
             data-current-user={currentUser}
+            data-report-key={reportKey}
           >
             Generate Report
           </button>
@@ -205,77 +194,86 @@ export const ProjectWorkspacePage = async ({
         </aside>
 
         <main class="card flex min-h-[60vh] min-w-0 flex-1 flex-col overflow-hidden">
-          {selectedSheet ? (
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
-              <h2 id="sheet-name" class="truncate font-medium">
-                {escapeHtml(selectedSheet.name)}
-              </h2>
-              <div class="flex items-center gap-2">
-                {pdfUrl ? (
-                  <button id="btn-export-map" type="button" class="btn btn-sm">
-                    Export map
-                  </button>
-                ) : (
-                  ""
-                )}
-                {isAdmin ? (
-                  <button
-                    id="btn-delete-floor"
-                    type="button"
-                    data-sheet-id={selectedSheet.id}
-                    data-building-id={project.id}
-                    class="btn btn-danger btn-sm"
-                  >
-                    Delete floor
-                  </button>
-                ) : (
-                  ""
-                )}
-              </div>
-            </div>
-          ) : (
-            ""
-          )}
-          {selectedSheet && pdfUrl ? <FilterBar showMineToggle={isContractor} /> : ""}
-
-          <section class="relative min-h-0 flex-1 bg-zinc-950 p-2">
+          <div class="flex gap-1 border-b border-zinc-800 px-3 pt-2" role="tablist">
+            <button type="button" class="tab" role="tab" data-tab="plan-tab" aria-selected="true">
+              Floor plan
+            </button>
+            <button type="button" class="tab" role="tab" data-tab="report-tab" aria-selected="false">
+              Report
+            </button>
+          </div>
+          <div id="plan-tab" class="flex min-h-0 flex-1 flex-col">
             {selectedSheet ? (
-              pdfUrl ? (
-                <div
-                  id="floor-map"
-                  class="h-[60vh] w-full lg:h-full"
-                  data-pdf-url={pdfUrl}
-                  data-sheet-id={selectedSheet.id}
-                  data-current-user={currentUser}
-                  data-can-delete={isAdmin ? "true" : "false"}
-                >
-                  <p class="muted flex h-full items-center justify-center">
-                    Loading plan...
+              <div class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+                <h2 id="sheet-name" class="truncate font-medium">
+                  {escapeHtml(selectedSheet.name)}
+                </h2>
+                <div class="flex items-center gap-2">
+                  {pdfUrl ? (
+                    <button id="btn-export-map" type="button" class="btn btn-sm">
+                      Export map
+                    </button>
+                  ) : (
+                    ""
+                  )}
+                  {isAdmin ? (
+                    <button
+                      id="btn-delete-floor"
+                      type="button"
+                      data-sheet-id={selectedSheet.id}
+                      data-building-id={project.id}
+                      class="btn btn-danger btn-sm"
+                    >
+                      Delete floor
+                    </button>
+                  ) : (
+                    ""
+                  )}
+                </div>
+              </div>
+            ) : (
+              ""
+            )}
+            {selectedSheet && pdfUrl ? <FilterBar showMineToggle={isContractor} /> : ""}
+
+            <section class="relative min-h-0 flex-1 bg-zinc-950 p-2">
+              {selectedSheet ? (
+                pdfUrl ? (
+                  <div
+                    id="floor-map"
+                    class="h-[60vh] w-full lg:h-full"
+                    data-pdf-url={pdfUrl}
+                    data-sheet-id={selectedSheet.id}
+                    data-current-user={currentUser}
+                    data-can-delete={isAdmin ? "true" : "false"}
+                  >
+                    <p class="muted flex h-full items-center justify-center">
+                      Loading plan...
+                    </p>
+                  </div>
+                ) : (
+                  <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1">
+                    <h2 class="text-xl font-medium">{escapeHtml(selectedSheet.name)}</h2>
+                    <p class="muted">Plan preview unavailable.</p>
+                  </div>
+                )
+              ) : (
+                <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1 text-center">
+                  <p class="font-medium">No floor selected</p>
+                  <p class="muted">
+                    {sheets.length === 0
+                      ? "Upload a floor plan PDF with + New floor to get started."
+                      : "Pick a floor on the left to view its plan."}
                   </p>
                 </div>
-              ) : (
-                <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1">
-                  <h2 class="text-xl font-medium">{escapeHtml(selectedSheet.name)}</h2>
-                  <p class="muted">Plan preview unavailable.</p>
-                </div>
-              )
-            ) : (
-              <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1 text-center">
-                <p class="font-medium">No floor selected</p>
-                <p class="muted">
-                  {sheets.length === 0
-                    ? "Upload a floor plan PDF with + New floor to get started."
-                    : "Pick a floor on the left to view its plan."}
-                </p>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
+          </div>
+          <ReportTab />
         </main>
 
         <TaskPanel />
       </div>
-
-      <ReportView />
 
       <script id="task-data" type="application/json">
         {JSON.stringify(tasks).replace(/</g, "\\u003c")}
@@ -337,6 +335,7 @@ export const workspaceRoutes = new Elysia()
 
       return await ProjectWorkspacePage({
         currentUser: user.name,
+        reportKey: `${user.id}:${project.id}`,
         isContractor: user.role === "contractor",
         isAdmin: user.role === "admin",
         project,
