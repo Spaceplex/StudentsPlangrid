@@ -181,6 +181,99 @@ function reportStore(mode, run) {
   });
 }
 
+// Freehand drawings on the plan. Each stroke is { color, points: [[x, y]] }
+// in plan coordinates like tasks use, so the report can draw them too.
+// They are saved in this browser only.
+const markupKey = (sheetId) => "markup:" + sheetId;
+
+function loadMarkup(sheetId) {
+  try {
+    return JSON.parse(localStorage.getItem(markupKey(sheetId)) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function setupMarkup(map, mapElement, height, sheetId) {
+  const drawButton = document.getElementById("btn-draw");
+  const colorInput = document.getElementById("draw-color");
+  const undoButton = document.getElementById("btn-draw-undo");
+  const clearButton = document.getElementById("btn-draw-clear");
+  if (!drawButton) return;
+
+  const strokes = loadMarkup(sheetId);
+  const toLatLng = ([x, y]) => [height - y, x];
+  const addLine = (stroke) =>
+    L.polyline(stroke.points.map(toLatLng), {
+      color: stroke.color,
+      weight: 4,
+      interactive: false,
+    }).addTo(map);
+  const lines = strokes.map(addLine);
+  const save = () => {
+    try {
+      localStorage.setItem(markupKey(sheetId), JSON.stringify(strokes));
+    } catch (error) {
+      console.error("Could not save drawing:", error);
+    }
+  };
+
+  const isDrawing = () => mapElement.classList.contains("drawing");
+  drawButton.addEventListener("click", () => {
+    const on = !isDrawing();
+    mapElement.classList.toggle("drawing", on);
+    drawButton.setAttribute("aria-pressed", String(on));
+    drawButton.classList.toggle("btn-primary", on);
+    mapElement.style.cursor = on ? "crosshair" : "";
+    if (on) map.dragging.disable();
+    else map.dragging.enable();
+  });
+
+  const planPoint = (event) => {
+    const latlng = map.mouseEventToLatLng(event);
+    return [Math.round(latlng.lng * 100) / 100, Math.round((height - latlng.lat) * 100) / 100];
+  };
+
+  let current = null;
+  mapElement.addEventListener("pointerdown", (event) => {
+    if (!isDrawing() || event.button !== 0 || event.target.closest(".leaflet-control")) return;
+    current = { color: colorInput.value, points: [planPoint(event)] };
+    lines.push(addLine(current));
+    mapElement.setPointerCapture(event.pointerId);
+  });
+  mapElement.addEventListener("pointermove", (event) => {
+    if (!current) return;
+    const point = planPoint(event);
+    current.points.push(point);
+    lines[lines.length - 1].addLatLng(toLatLng(point));
+  });
+  const finish = () => {
+    if (!current) return;
+    if (current.points.length > 1) {
+      strokes.push(current);
+      save();
+    } else {
+      map.removeLayer(lines.pop());
+    }
+    current = null;
+  };
+  mapElement.addEventListener("pointerup", finish);
+  mapElement.addEventListener("pointercancel", finish);
+
+  undoButton.addEventListener("click", () => {
+    if (strokes.length === 0) return;
+    strokes.pop();
+    map.removeLayer(lines.pop());
+    save();
+  });
+  clearButton.addEventListener("click", () => {
+    if (strokes.length === 0 || !window.confirm("Clear all drawings on this floor?")) return;
+    strokes.length = 0;
+    lines.splice(0).forEach((line) => map.removeLayer(line));
+    save();
+  });
+}
+
 function setupReport() {
   const button = document.getElementById("btn-report");
   const frame = document.getElementById("report-frame");
@@ -315,6 +408,7 @@ async function setupTaskBoard() {
   map.fitBounds(bounds);
   map.setMaxBounds(bounds.pad(0.25));
   setTimeout(() => map.invalidateSize(), 0);
+  setupMarkup(map, mapElement, height, sheetId);
 
   const tasks = JSON.parse(
     document.getElementById("task-data")?.textContent || "[]",
@@ -516,7 +610,7 @@ async function setupTaskBoard() {
   });
 
   map.on("click", (event) => {
-    if (!placing) return;
+    if (!placing || mapElement.classList.contains("drawing")) return;
     setPlacing(false);
 
     const x = Math.round(event.latlng.lng * 100) / 100;

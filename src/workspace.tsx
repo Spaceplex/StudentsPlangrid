@@ -204,15 +204,33 @@ export const ProjectWorkspacePage = async ({
           </div>
           <div id="plan-tab" class="flex min-h-0 flex-1 flex-col">
             {selectedSheet ? (
-              <div class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
                 <h2 id="sheet-name" class="truncate font-medium">
                   {escapeHtml(selectedSheet.name)}
                 </h2>
                 <div class="flex items-center gap-2">
                   {pdfUrl ? (
-                    <button id="btn-export-map" type="button" class="btn btn-sm">
-                      Export map
-                    </button>
+                    <div class="flex flex-wrap items-center justify-end gap-2">
+                      <button id="btn-draw" type="button" class="btn btn-sm" aria-pressed="false">
+                        Draw
+                      </button>
+                      <input
+                        id="draw-color"
+                        type="color"
+                        value="#ef4444"
+                        class="h-7 w-8 cursor-pointer rounded border border-zinc-700 bg-zinc-900"
+                        aria-label="Drawing color"
+                      />
+                      <button id="btn-draw-undo" type="button" class="btn btn-sm">
+                        Undo
+                      </button>
+                      <button id="btn-draw-clear" type="button" class="btn btn-sm">
+                        Clear
+                      </button>
+                      <button id="btn-export-map" type="button" class="btn btn-sm">
+                        Export map
+                      </button>
+                    </div>
                   ) : (
                     ""
                   )}

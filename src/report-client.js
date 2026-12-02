@@ -325,7 +325,7 @@ async function buildProjectReport(projectId, currentUser) {
     const floorBookmark = doc.outline.add(null, floor.name, { pageNumber: pageNumber() });
     heading(floor.name, floor.tasks.length + " task" + (floor.tasks.length === 1 ? "" : "s"));
 
-    const plan = floor.pdfUrl ? await reportPlanImage(floor.pdfUrl, floor.tasks).catch(() => null) : null;
+    const plan = floor.pdfUrl ? await reportPlanImage(floor.pdfUrl, floor.tasks, floor.id).catch(() => null) : null;
     if (plan) {
       const scale = Math.min(contentWidth / plan.width, 340 / plan.height);
       const width = plan.width * scale;
@@ -340,10 +340,6 @@ async function buildProjectReport(projectId, currentUser) {
       text("No tasks on this floor.", margin, 10, { color: "#71717a" });
       continue;
     }
-
-    // Keep the header on the same page as the first task and its close-up.
-    ensureSpace(60 + closeUpSize);
-    drawTaskHeader();
 
     floor.tasks.forEach((task, index) => {
       doc.setFontSize(10);
@@ -362,7 +358,8 @@ async function buildProjectReport(projectId, currentUser) {
       const rowHeight =
         nameLines.length * 13 + descriptionLines.length * 11 + 12 + closeUpSpace + mediaSpace;
 
-      if (ensureSpace(rowHeight)) drawTaskHeader();
+      // The header goes on the same page as the first task.
+      if (ensureSpace(rowHeight + (index === 0 ? 20 : 0)) || index === 0) drawTaskHeader();
       doc.outline.add(floorBookmark, index + 1 + ". " + task.name, { pageNumber: pageNumber() });
 
       const [, statusText, statusColor] = reportStatus(task.status);
@@ -423,10 +420,21 @@ async function buildProjectReport(projectId, currentUser) {
 }
 
 // Renders a floor plan with numbered pins that match the task table.
-async function reportPlanImage(pdfUrl, tasks) {
+async function reportPlanImage(pdfUrl, tasks, sheetId) {
   const canvas = await renderPdfToCanvas(pdfUrl);
   const context = canvas.getContext("2d");
   const radius = Math.max(14, Math.round(canvas.width / 45));
+
+  // Drawings saved in this browser go under the pins.
+  context.lineWidth = Math.max(3, canvas.width / 250);
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  loadMarkup(sheetId).forEach((stroke) => {
+    context.beginPath();
+    stroke.points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+    context.strokeStyle = stroke.color;
+    context.stroke();
+  });
 
   tasks.forEach((task, index) => {
     context.beginPath();
