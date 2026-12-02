@@ -87,32 +87,20 @@ const TaskPanel = () => (
   </aside>
 );
 
-const ReportView = () => (
-  <div
-    id="report-view"
-    class="fixed inset-0 z-[2000] hidden bg-zinc-950/80 p-4 backdrop-blur-sm"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="report-title"
-  >
-    <div class="card mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden">
-      <header class="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
-        <div>
-          <h2 id="report-title" class="font-semibold">Project report</h2>
-          <p id="report-status" class="muted">Building report...</p>
-        </div>
-        <button id="btn-report-close" type="button" class="btn">
-          Close
-        </button>
-      </header>
-      <iframe id="report-frame" title="Project report" class="w-full flex-1 bg-zinc-800"></iframe>
-    </div>
+const ReportTab = () => (
+  <div id="report-tab" class="hidden min-h-0 flex-1 flex-col">
+    <p id="report-status" class="muted border-b border-zinc-800 px-4 py-3">
+      No report yet. Click Generate Report to make one.
+    </p>
+    <iframe id="report-frame" title="Project report" class="hidden min-h-[60vh] w-full flex-1 bg-zinc-800"></iframe>
   </div>
 );
 
 export const ProjectWorkspacePage = async ({
   currentUser,
+  reportKey,
   isContractor,
+  isAdmin,
   project,
   sheets,
   selectedSheet,
@@ -120,7 +108,9 @@ export const ProjectWorkspacePage = async ({
   tasks,
 }: {
   currentUser: string;
+  reportKey: string;
   isContractor: boolean;
+  isAdmin: boolean;
   project: sql.Project;
   sheets: sql.Sheet[];
   selectedSheet?: sql.Sheet;
@@ -148,6 +138,7 @@ export const ProjectWorkspacePage = async ({
             class="btn"
             data-project-id={project.id}
             data-current-user={currentUser}
+            data-report-key={reportKey}
           >
             Generate Report
           </button>
@@ -188,83 +179,119 @@ export const ProjectWorkspacePage = async ({
             })}
           </div>
 
-          <button
-            id="btn-delete-building"
-            type="button"
-            data-building-id={project.id}
-            class="btn btn-danger btn-sm"
-          >
-            Delete building
-          </button>
-        </aside>
-
-        <main class="card flex min-h-[60vh] min-w-0 flex-1 flex-col overflow-hidden">
-          {selectedSheet ? (
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
-              <h2 id="sheet-name" class="truncate font-medium">
-                {escapeHtml(selectedSheet.name)}
-              </h2>
-              <div class="flex items-center gap-2">
-                {pdfUrl ? (
-                  <button id="btn-export-map" type="button" class="btn btn-sm">
-                    Export map
-                  </button>
-                ) : (
-                  ""
-                )}
-                <button
-                  id="btn-delete-floor"
-                  type="button"
-                  data-sheet-id={selectedSheet.id}
-                  data-building-id={project.id}
-                  class="btn btn-danger btn-sm"
-                >
-                  Delete floor
-                </button>
-              </div>
-            </div>
+          {isAdmin ? (
+            <button
+              id="btn-delete-building"
+              type="button"
+              data-building-id={project.id}
+              class="btn btn-danger btn-sm"
+            >
+              Delete building
+            </button>
           ) : (
             ""
           )}
-          {selectedSheet && pdfUrl ? <FilterBar showMineToggle={isContractor} /> : ""}
+        </aside>
 
-          <section class="relative min-h-0 flex-1 bg-zinc-950 p-2">
+        <main class="card flex min-h-[60vh] min-w-0 flex-1 flex-col overflow-hidden">
+          <div class="flex gap-1 border-b border-zinc-800 px-3 pt-2" role="tablist">
+            <button type="button" class="tab" role="tab" data-tab="plan-tab" aria-selected="true">
+              Floor plan
+            </button>
+            <button type="button" class="tab" role="tab" data-tab="report-tab" aria-selected="false">
+              Report
+            </button>
+          </div>
+          <div id="plan-tab" class="flex min-h-0 flex-1 flex-col">
             {selectedSheet ? (
-              pdfUrl ? (
-                <div
-                  id="floor-map"
-                  class="h-[60vh] w-full lg:h-full"
-                  data-pdf-url={pdfUrl}
-                  data-sheet-id={selectedSheet.id}
-                  data-current-user={currentUser}
-                >
-                  <p class="muted flex h-full items-center justify-center">
-                    Loading plan...
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+                <h2 id="sheet-name" class="truncate font-medium">
+                  {escapeHtml(selectedSheet.name)}
+                </h2>
+                <div class="flex items-center gap-2">
+                  {pdfUrl ? (
+                    <div class="flex flex-wrap items-center justify-end gap-2">
+                      <button id="btn-draw" type="button" class="btn btn-sm" aria-pressed="false">
+                        Draw
+                      </button>
+                      <input
+                        id="draw-color"
+                        type="color"
+                        value="#ef4444"
+                        class="h-7 w-8 cursor-pointer rounded border border-zinc-700 bg-zinc-900"
+                        aria-label="Drawing color"
+                      />
+                      <button id="btn-draw-undo" type="button" class="btn btn-sm">
+                        Undo
+                      </button>
+                      <button id="btn-draw-clear" type="button" class="btn btn-sm">
+                        Clear
+                      </button>
+                      <button id="btn-export-map" type="button" class="btn btn-sm">
+                        Export map
+                      </button>
+                    </div>
+                  ) : (
+                    ""
+                  )}
+                  {isAdmin ? (
+                    <button
+                      id="btn-delete-floor"
+                      type="button"
+                      data-sheet-id={selectedSheet.id}
+                      data-building-id={project.id}
+                      class="btn btn-danger btn-sm"
+                    >
+                      Delete floor
+                    </button>
+                  ) : (
+                    ""
+                  )}
+                </div>
+              </div>
+            ) : (
+              ""
+            )}
+            {selectedSheet && pdfUrl ? <FilterBar showMineToggle={isContractor} /> : ""}
+
+            <section class="relative min-h-0 flex-1 bg-zinc-950 p-2">
+              {selectedSheet ? (
+                pdfUrl ? (
+                  <div
+                    id="floor-map"
+                    class="h-[60vh] w-full lg:h-full"
+                    data-pdf-url={pdfUrl}
+                    data-sheet-id={selectedSheet.id}
+                    data-current-user={currentUser}
+                    data-can-delete={isAdmin ? "true" : "false"}
+                  >
+                    <p class="muted flex h-full items-center justify-center">
+                      Loading plan...
+                    </p>
+                  </div>
+                ) : (
+                  <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1">
+                    <h2 class="text-xl font-medium">{escapeHtml(selectedSheet.name)}</h2>
+                    <p class="muted">Plan preview unavailable.</p>
+                  </div>
+                )
+              ) : (
+                <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1 text-center">
+                  <p class="font-medium">No floor selected</p>
+                  <p class="muted">
+                    {sheets.length === 0
+                      ? "Upload a floor plan PDF with + New floor to get started."
+                      : "Pick a floor on the left to view its plan."}
                   </p>
                 </div>
-              ) : (
-                <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1">
-                  <h2 class="text-xl font-medium">{escapeHtml(selectedSheet.name)}</h2>
-                  <p class="muted">Plan preview unavailable.</p>
-                </div>
-              )
-            ) : (
-              <div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-1 text-center">
-                <p class="font-medium">No floor selected</p>
-                <p class="muted">
-                  {sheets.length === 0
-                    ? "Upload a floor plan PDF with + New floor to get started."
-                    : "Pick a floor on the left to view its plan."}
-                </p>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
+          </div>
+          <ReportTab />
         </main>
 
         <TaskPanel />
       </div>
-
-      <ReportView />
 
       <script id="task-data" type="application/json">
         {JSON.stringify(tasks).replace(/</g, "\\u003c")}
@@ -282,8 +309,18 @@ export const ProjectWorkspacePage = async ({
 const sessionUser = async (cookieValue?: string) =>
   cookieValue ? await sql.getUserById(cookieValue) : null;
 
-const canAccessProject = async (user: sql.User, projectId: string) =>
-  user.role === "admin" || (await sql.isProjectMember(projectId, user.id));
+const canAccessProject = sql.canAccessProject;
+
+// Checks login and project access for routes keyed by a task id.
+const taskAccess = async (cookieValue: string | undefined, taskId: string) => {
+  const user = await sessionUser(cookieValue);
+  if (!user) return { status: 401, error: "Not authenticated." };
+  const projectId = await sql.getTaskProjectId(taskId);
+  if (!projectId || !(await canAccessProject(user, projectId))) {
+    return { status: 404, error: "Task not found." };
+  }
+  return { user };
+};
 
 export const workspaceRoutes = new Elysia()
   .get(
@@ -316,7 +353,9 @@ export const workspaceRoutes = new Elysia()
 
       return await ProjectWorkspacePage({
         currentUser: user.name,
+        reportKey: `${user.id}:${project.id}`,
         isContractor: user.role === "contractor",
+        isAdmin: user.role === "admin",
         project,
         sheets,
         selectedSheet,
@@ -432,7 +471,13 @@ export const workspaceRoutes = new Elysia()
   )
   .patch(
     "/tasks/:taskId",
-    async ({ params, body, set }) => {
+    async ({ params, body, cookie: { auth_user }, set }) => {
+      const access = await taskAccess(auth_user?.value as string | undefined, params.taskId);
+      if ("error" in access) {
+        set.status = access.status;
+        return { error: access.error };
+      }
+
       const name = body.name.trim();
       if (!name) {
         set.status = 400;
@@ -463,7 +508,16 @@ export const workspaceRoutes = new Elysia()
       }),
     },
   )
-  .delete("/tasks/:taskId", async ({ params, set }) => {
+  .delete("/tasks/:taskId", async ({ params, cookie: { auth_user }, set }) => {
+    const access = await taskAccess(auth_user?.value as string | undefined, params.taskId);
+    if ("error" in access) {
+      set.status = access.status;
+      return { error: access.error };
+    }
+    if (access.user.role !== "admin") {
+      set.status = 403;
+      return { error: "Only admins can delete tasks." };
+    }
     const deleted = await sql.deleteTaskWithAttachments(params.taskId);
     if (!deleted) {
       set.status = 404;
@@ -482,9 +536,9 @@ export const workspaceRoutes = new Elysia()
       set.status = 404;
       return { error: "Floor not found or could not be deleted." };
     }
-    if (!(await canAccessProject(user, sheet.building_id))) {
+    if (user.role !== "admin" || !(await canAccessProject(user, sheet.building_id))) {
       set.status = 403;
-      return { error: "You do not have access to this project." };
+      return { error: "Only this project's admins can delete floors." };
     }
     const deleted = await sql.deleteSheet(params.sheetId);
     if (!deleted) {
@@ -504,9 +558,9 @@ export const workspaceRoutes = new Elysia()
       set.status = 404;
       return { error: "Building not found or could not be deleted." };
     }
-    if (!(await canAccessProject(user, project.id))) {
+    if (user.role !== "admin" || !(await canAccessProject(user, project.id))) {
       set.status = 403;
-      return { error: "You do not have access to this project." };
+      return { error: "Only this project's admins can delete buildings." };
     }
     const deleted = await sql.deleteProject(params.id);
     if (!deleted) {

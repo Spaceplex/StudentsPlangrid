@@ -166,45 +166,170 @@ async function deleteAndRedirect(button, question, url, redirectTo) {
   }
 }
 
-function setupReport() {
-  const button = document.getElementById("btn-report");
-  const view = document.getElementById("report-view");
-  const frame = document.getElementById("report-frame");
-  const status = document.getElementById("report-status");
-  const closeButton = document.getElementById("btn-report-close");
-  if (!button || !view || !frame) return;
+// Keeps the last generated report for each account and project in this
+// browser, so the Report tab can show it again after a reload.
+function reportStore(mode, run) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("plangrid-reports", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("reports");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = run(open.result.transaction("reports", mode).objectStore("reports"));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    };
+  });
+}
 
-  let reportUrl = null;
+// Freehand drawings on the plan. Each stroke is { color, points: [[x, y]] }
+// in plan coordinates like tasks use, so the report can draw them too.
+// They are saved in this browser only.
+const markupKey = (sheetId) => "markup:" + sheetId;
 
-  const close = () => {
-    view.classList.add("hidden");
-    frame.removeAttribute("src");
-    if (reportUrl) URL.revokeObjectURL(reportUrl);
-    reportUrl = null;
+function loadMarkup(sheetId) {
+  try {
+    return JSON.parse(localStorage.getItem(markupKey(sheetId)) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function setupMarkup(map, mapElement, height, sheetId) {
+  const drawButton = document.getElementById("btn-draw");
+  const colorInput = document.getElementById("draw-color");
+  const undoButton = document.getElementById("btn-draw-undo");
+  const clearButton = document.getElementById("btn-draw-clear");
+  if (!drawButton) return;
+
+  const strokes = loadMarkup(sheetId);
+  const toLatLng = ([x, y]) => [height - y, x];
+  const addLine = (stroke) =>
+    L.polyline(stroke.points.map(toLatLng), {
+      color: stroke.color,
+      weight: 4,
+      interactive: false,
+    }).addTo(map);
+  const lines = strokes.map(addLine);
+  const save = () => {
+    try {
+      localStorage.setItem(markupKey(sheetId), JSON.stringify(strokes));
+    } catch (error) {
+      console.error("Could not save drawing:", error);
+    }
   };
 
+  const isDrawing = () => mapElement.classList.contains("drawing");
+  drawButton.addEventListener("click", () => {
+    const on = !isDrawing();
+    mapElement.classList.toggle("drawing", on);
+    drawButton.setAttribute("aria-pressed", String(on));
+    drawButton.classList.toggle("btn-primary", on);
+    mapElement.style.cursor = on ? "crosshair" : "";
+    if (on) map.dragging.disable();
+    else map.dragging.enable();
+  });
+
+  const planPoint = (event) => {
+    const latlng = map.mouseEventToLatLng(event);
+    return [Math.round(latlng.lng * 100) / 100, Math.round((height - latlng.lat) * 100) / 100];
+  };
+
+  let current = null;
+  mapElement.addEventListener("pointerdown", (event) => {
+    if (!isDrawing() || event.button !== 0 || event.target.closest(".leaflet-control")) return;
+    current = { color: colorInput.value, points: [planPoint(event)] };
+    lines.push(addLine(current));
+    mapElement.setPointerCapture(event.pointerId);
+  });
+  mapElement.addEventListener("pointermove", (event) => {
+    if (!current) return;
+    const point = planPoint(event);
+    current.points.push(point);
+    lines[lines.length - 1].addLatLng(toLatLng(point));
+  });
+  const finish = () => {
+    if (!current) return;
+    if (current.points.length > 1) {
+      strokes.push(current);
+      save();
+    } else {
+      map.removeLayer(lines.pop());
+    }
+    current = null;
+  };
+  mapElement.addEventListener("pointerup", finish);
+  mapElement.addEventListener("pointercancel", finish);
+
+  undoButton.addEventListener("click", () => {
+    if (strokes.length === 0) return;
+    strokes.pop();
+    map.removeLayer(lines.pop());
+    save();
+  });
+  clearButton.addEventListener("click", () => {
+    if (strokes.length === 0 || !window.confirm("Clear all drawings on this floor?")) return;
+    strokes.length = 0;
+    lines.splice(0).forEach((line) => map.removeLayer(line));
+    save();
+  });
+}
+
+function setupReport() {
+  const button = document.getElementById("btn-report");
+  const frame = document.getElementById("report-frame");
+  const status = document.getElementById("report-status");
+  const tabs = document.querySelectorAll("[data-tab]");
+  if (!button || !frame) return;
+
+  const key = button.dataset.reportKey;
+  let reportUrl = null;
+
+  const showTab = (id) => {
+    tabs.forEach((tab) => {
+      const selected = tab.dataset.tab === id;
+      tab.setAttribute("aria-selected", String(selected));
+      document.getElementById(tab.dataset.tab).classList.toggle("hidden", !selected);
+      document.getElementById(tab.dataset.tab).classList.toggle("flex", selected);
+    });
+    // Leaflet needs to re-measure the map after it was hidden.
+    if (id === "plan-tab") window.dispatchEvent(new Event("resize"));
+  };
+
+  const showReport = (report) => {
+    if (reportUrl) URL.revokeObjectURL(reportUrl);
+    reportUrl = URL.createObjectURL(report.blob);
+    frame.src = reportUrl;
+    frame.classList.remove("hidden");
+    status.textContent =
+      "Generated " + new Date(report.createdAt).toLocaleString() +
+      ". Use the bookmarks sidebar to jump to a floor or task.";
+  };
+
+  tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+
+  reportStore("readonly", (store) => store.get(key))
+    .then((report) => report && showReport(report))
+    .catch((error) => console.error("Could not load saved report:", error));
+
   button.addEventListener("click", async () => {
-    view.classList.remove("hidden");
+    showTab("report-tab");
     status.textContent = "Building report...";
     button.disabled = true;
     try {
-      reportUrl = await buildProjectReport(
-        button.dataset.projectId,
-        button.dataset.currentUser,
+      const report = {
+        blob: await buildProjectReport(button.dataset.projectId, button.dataset.currentUser),
+        createdAt: Date.now(),
+      };
+      showReport(report);
+      await reportStore("readwrite", (store) => store.put(report, key)).catch((error) =>
+        console.error("Could not save report:", error),
       );
-      frame.src = reportUrl;
-      status.textContent = "Use the bookmarks sidebar to jump to a floor or task.";
     } catch (error) {
       console.error("Failed to build report:", error);
       status.textContent = "Could not build the report.";
     } finally {
       button.disabled = false;
     }
-  });
-
-  closeButton?.addEventListener("click", close);
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !view.classList.contains("hidden")) close();
   });
 }
 
@@ -263,6 +388,7 @@ async function setupTaskBoard() {
   const exportButton = document.getElementById("btn-export-map");
   const sheetId = mapElement.dataset.sheetId;
   const currentUser = mapElement.dataset.currentUser || "unknown";
+  const canDelete = mapElement.dataset.canDelete === "true";
 
   const canvas = await renderPdfToCanvas(mapElement.dataset.pdfUrl);
   mapElement.replaceChildren();
@@ -282,6 +408,7 @@ async function setupTaskBoard() {
   map.fitBounds(bounds);
   map.setMaxBounds(bounds.pad(0.25));
   setTimeout(() => map.invalidateSize(), 0);
+  setupMarkup(map, mapElement, height, sheetId);
 
   const tasks = JSON.parse(
     document.getElementById("task-data")?.textContent || "[]",
@@ -483,7 +610,7 @@ async function setupTaskBoard() {
   });
 
   map.on("click", (event) => {
-    if (!placing) return;
+    if (!placing || mapElement.classList.contains("drawing")) return;
     setPlacing(false);
 
     const x = Math.round(event.latlng.lng * 100) / 100;
@@ -560,10 +687,13 @@ async function setupTaskBoard() {
     const editButton = makeElement("button", "btn btn-sm", "Edit");
     editButton.type = "button";
     editButton.addEventListener("click", () => showTaskForm(task));
-    const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
-    deleteButton.type = "button";
-    deleteButton.addEventListener("click", () => deleteTask(task));
-    actions.append(editButton, deleteButton);
+    actions.append(editButton);
+    if (canDelete) {
+      const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
+      deleteButton.type = "button";
+      deleteButton.addEventListener("click", () => deleteTask(task));
+      actions.append(deleteButton);
+    }
     container.appendChild(actions);
 
     const mediaSection = makeElement("div", "flex flex-col gap-2 border-t border-zinc-800 pt-4");

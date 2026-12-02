@@ -22,8 +22,8 @@ export const ProjectList = ({
             <button
               type="button"
               class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-zinc-400 transition-colors duration-150 hover:bg-zinc-800 hover:text-zinc-100"
-              aria-label={`Add a contractor to ${escapeHtml(proj.name)}`}
-              title="Add contractor"
+              aria-label={`Manage access to ${escapeHtml(proj.name)}`}
+              title="Manage access"
               hx-get={`/projects/${proj.id}/members`}
               hx-target="#member-dialog"
               hx-swap="innerHTML"
@@ -64,13 +64,13 @@ export const NewProjectButton = () => (
 export const MemberDialog = ({
   project,
   members,
-  contractors,
+  people,
   message = "",
   error = "",
 }: {
   project: sql.Project;
   members: sql.ProjectMember[];
-  contractors: sql.User[];
+  people: sql.User[];
   message?: string;
   error?: string;
 }) => (
@@ -101,9 +101,9 @@ export const MemberDialog = ({
       </div>
 
       <div class="mt-5">
-        <h3 class="section-title">Contractors</h3>
+        <h3 class="section-title">Members</h3>
         {members.length === 0 ? (
-          <p class="muted mt-2">No contractors assigned yet.</p>
+          <p class="muted mt-2">No one assigned yet.</p>
         ) : (
           <ul class="mt-2 flex flex-col gap-1.5">
             {members.map((member) => (
@@ -123,20 +123,20 @@ export const MemberDialog = ({
         hx-swap="innerHTML"
       >
         <label class="flex flex-col gap-1.5">
-          <span class="label">Add contractor</span>
+          <span class="label">Add member</span>
           <select class="input" name="userId" required>
-            <option value="">Select a contractor</option>
-            {contractors.map((contractor) => (
-              <option value={contractor.id}>
-                {escapeHtml(contractor.name)} ({escapeHtml(contractor.umbc_id)})
+            <option value="">Select a person</option>
+            {people.map((person) => (
+              <option value={person.id}>
+                {escapeHtml(person.name)} ({person.role})
               </option>
             ))}
           </select>
         </label>
         {error ? <p class="text-sm text-red-400">{error}</p> : ""}
         {message ? <p class="text-sm text-emerald-400">{message}</p> : ""}
-        {contractors.length === 0 ? (
-          <p class="muted">No contractors are available to add.</p>
+        {people.length === 0 ? (
+          <p class="muted">No one else is available to add.</p>
         ) : (
           <button type="submit" class="btn btn-primary">
             Add to project
@@ -201,11 +201,6 @@ const getSessionUser = async (cookieValue?: string) => {
   return await sql.getUserById(cookieValue);
 };
 
-const projectsForUser = async (user: sql.User): Promise<sql.Project[]> =>
-  user.role === "admin"
-    ? await sql.getProjects()
-    : await sql.getProjectsForUser(user.id);
-
 const loadDialog = async (
   project: sql.Project,
   message = "",
@@ -213,14 +208,16 @@ const loadDialog = async (
 ) => {
   const members = await sql.getProjectMembers(project.id);
   const memberIds = new Set(members.map((member) => member.user_id));
-  const contractors = (await sql.getUsersByRole("contractor")).filter(
-    (contractor) => !memberIds.has(contractor.id),
-  );
+  const everyone = [
+    ...(await sql.getUsersByRole("admin")),
+    ...(await sql.getUsersByRole("contractor")),
+  ];
+  const people = everyone.filter((person) => !memberIds.has(person.id));
   return (
     <MemberDialog
       project={project}
       members={members}
-      contractors={contractors}
+      people={people}
       message={message}
       error={error}
     />
@@ -234,7 +231,7 @@ export const projectRoutes = new Elysia()
 
     return await ProjectSelectPage({
       currentUser: user.name,
-      projects: await projectsForUser(user),
+      projects: await sql.getProjectsForUser(user),
       isAdmin: user.role === "admin",
     });
   })
@@ -276,8 +273,8 @@ export const projectRoutes = new Elysia()
         const project = await sql.addProject(projectName);
         if (!project) {
           errorMessage = "Could not save project. Please try again.";
-        } else if (user.role === "contractor") {
-          await sql.addProjectMember(project.id, user.id);
+        } else if (!(await sql.addProjectMember(project.id, user.id))) {
+          errorMessage = "Building saved, but you could not be added to it. Please try again.";
         }
       }
       return (
@@ -285,7 +282,7 @@ export const projectRoutes = new Elysia()
           {user.role === "admin" ? <NewProjectButton /> : ""}
           {errorMessage && <p class="mt-3 text-sm text-red-400">{errorMessage}</p>}
           <ProjectList
-            projects={await projectsForUser(user)}
+            projects={await sql.getProjectsForUser(user)}
             isAdmin={user.role === "admin"}
           />
         </div>
@@ -308,7 +305,7 @@ export const projectRoutes = new Elysia()
     }
 
     const project = await sql.getProject(params.id);
-    if (!project) {
+    if (!project || !(await sql.canAccessProject(user, project.id))) {
       set.status = 404;
       return <p class="text-sm text-red-400">Project not found.</p>;
     }
@@ -326,21 +323,21 @@ export const projectRoutes = new Elysia()
       }
 
       const project = await sql.getProject(params.id);
-      if (!project) {
+      if (!project || !(await sql.canAccessProject(user, project.id))) {
         set.status = 404;
         return <p class="text-sm text-red-400">Project not found.</p>;
       }
 
-      const contractor = await sql.getUserById(body.userId);
-      if (!contractor || contractor.role !== "contractor") {
-        return await loadDialog(project, "", "Select a valid contractor.");
+      const person = await sql.getUserById(body.userId);
+      if (!person) {
+        return await loadDialog(project, "", "Select a valid person.");
       }
 
-      if (!(await sql.addProjectMember(project.id, contractor.id))) {
-        return await loadDialog(project, "", "Could not add contractor. Please try again.");
+      if (!(await sql.addProjectMember(project.id, person.id))) {
+        return await loadDialog(project, "", "Could not add them. Please try again.");
       }
 
-      return await loadDialog(project, `${contractor.name} was added to the project.`);
+      return await loadDialog(project, `${person.name} was added to the project.`);
     },
     {
       body: t.Object({
@@ -359,7 +356,7 @@ export const projectRoutes = new Elysia()
       }
 
       const project = await sql.getProject(params.id);
-      if (!project) {
+      if (!project || !(await sql.canAccessProject(user, project.id))) {
         set.status = 404;
         return <p class="text-sm text-red-400">Project not found.</p>;
       }
@@ -372,7 +369,7 @@ export const projectRoutes = new Elysia()
       return (
         <div id="project-section" hx-swap-oob="true">
           <NewProjectButton />
-          <ProjectList projects={await projectsForUser(user)} isAdmin={true} />
+          <ProjectList projects={await sql.getProjectsForUser(user)} isAdmin={true} />
         </div>
       );
     }

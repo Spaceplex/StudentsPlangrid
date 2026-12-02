@@ -179,19 +179,6 @@ export async function getProjectMembers(
   });
 }
 
-export async function isProjectMember(
-  projectId: string,
-  userId: string,
-): Promise<boolean> {
-  const { data, error } = await supabase
-    .from("project_members")
-    .select("id")
-    .eq("project_id", projectId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  return !error && !!data;
-}
-
 export async function addProjectMember(
   projectId: string,
   userId: string,
@@ -209,22 +196,41 @@ export async function addProjectMember(
   return true;
 }
 
-export async function getProjectsForUser(userId: string): Promise<Project[]> {
-  const { data, error } = await supabase
-    .from("project_members")
-    .select("project_id")
-    .eq("user_id", userId);
-  if (error || !data || data.length === 0) return [];
+// Everyone sees the projects they were added to. Admins also see older
+// projects that no admin has been added to yet.
+export async function getProjectsForUser(user: User): Promise<Project[]> {
+  const [projects, admins, { data: members }] = await Promise.all([
+    getProjects(),
+    getUsersByRole("admin"),
+    supabase.from("project_members").select("project_id, user_id"),
+  ]);
+  const adminIds = new Set(admins.map((admin) => admin.id));
+  const mine = new Set<string>();
+  const hasAdmin = new Set<string>();
+  for (const member of members ?? []) {
+    if (member.user_id === user.id) mine.add(member.project_id);
+    if (adminIds.has(member.user_id)) hasAdmin.add(member.project_id);
+  }
+  return projects.filter(
+    (project) =>
+      mine.has(project.id) || (user.role === "admin" && !hasAdmin.has(project.id)),
+  );
+}
 
-  const { data: projects, error: projectsError } = await supabase
-    .from("buildings")
-    .select("*")
-    .in(
-      "id",
-      data.map((member) => member.project_id),
-    );
-  if (projectsError || !projects) return [];
-  return projects;
+export async function canAccessProject(user: User, projectId: string): Promise<boolean> {
+  const projects = await getProjectsForUser(user);
+  return projects.some((project) => project.id === projectId);
+}
+
+export async function getTaskProjectId(taskId: string): Promise<string | null> {
+  const { data: task } = await supabase
+    .from("tasks")
+    .select("sheet_id")
+    .eq("id", taskId)
+    .maybeSingle();
+  if (!task) return null;
+  const sheet = await getSheetById(task.sheet_id);
+  return sheet?.building_id ?? null;
 }
 
 export async function addProject(projectName: string): Promise<Project | null> {
