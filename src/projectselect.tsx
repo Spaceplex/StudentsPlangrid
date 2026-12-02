@@ -48,6 +48,58 @@ export const ProjectList = ({
   </div>
 );
 
+const UnclaimedList = ({ projects }: { projects: sql.Project[] }) =>
+  projects.length === 0 ? (
+    ""
+  ) : (
+    <div class="mt-8">
+      <h2 class="section-title">Unassigned buildings</h2>
+      <p class="muted mt-1">
+        No admin has been added to these yet. Claim one to open it and manage who can see it.
+      </p>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2">
+        {projects.map((proj) => (
+          <div class="card flex items-center justify-between gap-2 px-4 py-2.5">
+            <span class="truncate text-zinc-400">{escapeHtml(proj.name)}</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              hx-post={`/projects/${proj.id}/claim`}
+              hx-target="#project-section"
+              hx-swap="outerHTML"
+            >
+              Claim
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+const ProjectSection = async ({
+  user,
+  error = "",
+  oob = false,
+}: {
+  user: sql.User;
+  error?: string;
+  oob?: boolean;
+}) => {
+  const isAdmin = user.role === "admin";
+  const content = [
+    isAdmin ? <NewProjectButton /> : "",
+    error ? <p class="mt-3 text-sm text-red-400">{error}</p> : "",
+    <ProjectList projects={await sql.getProjectsForUser(user)} isAdmin={isAdmin} />,
+    isAdmin ? <UnclaimedList projects={await sql.getUnclaimedProjects()} /> : "",
+  ].join("");
+  // After a delete from the member dialog, htmx swaps this in out of band.
+  return oob ? (
+    <div id="project-section" hx-swap-oob="true">{content}</div>
+  ) : (
+    <div id="project-section">{content}</div>
+  );
+};
+
 export const NewProjectButton = () => (
   <div id="new-project-container" class="flex justify-end">
     <button
@@ -161,21 +213,13 @@ export const MemberDialog = ({
   </div>
 );
 
-export const ProjectSelectPage = async ({
-  currentUser,
-  projects,
-  isAdmin,
-}: {
-  currentUser: string;
-  projects: sql.Project[];
-  isAdmin: boolean;
-}) => (
+export const ProjectSelectPage = async ({ user }: { user: sql.User }) => (
   <BaseHtml title="Buildings">
     <body class="min-h-screen">
       <header class="border-b border-zinc-800 bg-zinc-900/60">
         <div class="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
           <span class="font-semibold">StudentsPlangrid</span>
-          <UserChip name={currentUser} />
+          <UserChip name={user.name} />
         </div>
       </header>
 
@@ -185,11 +229,7 @@ export const ProjectSelectPage = async ({
           <p class="muted mt-1">Pick a building to open its floor plans and tasks.</p>
         </div>
 
-        {/* WRAPPER ADDED HERE SO HTMX HAS A MATCHING TARGET ON PAGE LOAD */}
-        <div id="project-section">
-          {isAdmin ? <NewProjectButton /> : ""}
-          <ProjectList projects={projects} isAdmin={isAdmin} />
-        </div>
+        {await ProjectSection({ user })}
         <div id="member-dialog"></div>
       </main>
     </body>
@@ -229,11 +269,7 @@ export const projectRoutes = new Elysia()
     const user = await getSessionUser(auth_user?.value as string | undefined);
     if (!user) return redirect("/");
 
-    return await ProjectSelectPage({
-      currentUser: user.name,
-      projects: await sql.getProjectsForUser(user),
-      isAdmin: user.role === "admin",
-    });
+    return await ProjectSelectPage({ user });
   })
 
   .get("/projects/new-form", () => (
@@ -262,13 +298,13 @@ export const projectRoutes = new Elysia()
     "/projects",
     async ({ body, cookie: { auth_user }, set }) => {
       const user = await getSessionUser(auth_user?.value as string | undefined);
-      if (!user) {
-        set.status = 401;
+      if (!user || user.role !== "admin") {
+        set.status = 403;
         return "";
       }
 
       const projectName = body.name.trim();
-      let errorMessage: string | null = null;
+      let errorMessage = "";
       if (projectName) {
         const project = await sql.addProject(projectName);
         if (!project) {
@@ -277,16 +313,7 @@ export const projectRoutes = new Elysia()
           errorMessage = "Building saved, but you could not be added to it. Please try again.";
         }
       }
-      return (
-        <div id="project-section">
-          {user.role === "admin" ? <NewProjectButton /> : ""}
-          {errorMessage && <p class="mt-3 text-sm text-red-400">{errorMessage}</p>}
-          <ProjectList
-            projects={await sql.getProjectsForUser(user)}
-            isAdmin={user.role === "admin"}
-          />
-        </div>
-      );
+      return await ProjectSection({ user, error: errorMessage });
     },
     {
       body: t.Object({
@@ -294,6 +321,22 @@ export const projectRoutes = new Elysia()
       }),
     }
   )
+
+  .post("/projects/:id/claim", async ({ params, cookie: { auth_user }, set }) => {
+    const user = await getSessionUser(auth_user?.value as string | undefined);
+    if (!user || user.role !== "admin") {
+      set.status = 403;
+      return "";
+    }
+    const unclaimed = await sql.getUnclaimedProjects();
+    if (!unclaimed.some((project) => project.id === params.id)) {
+      return await ProjectSection({ user, error: "Another admin already has that building." });
+    }
+    if (!(await sql.addProjectMember(params.id, user.id))) {
+      return await ProjectSection({ user, error: "Could not claim the building. Please try again." });
+    }
+    return await ProjectSection({ user });
+  })
 
   .get("/projects/members/empty", () => "")
 
@@ -366,11 +409,6 @@ export const projectRoutes = new Elysia()
         return <p class="text-sm text-red-400">Could not delete the building. Please try again.</p>;
       }
 
-      return (
-        <div id="project-section" hx-swap-oob="true">
-          <NewProjectButton />
-          <ProjectList projects={await sql.getProjectsForUser(user)} isAdmin={true} />
-        </div>
-      );
+      return await ProjectSection({ user, oob: true });
     }
   );

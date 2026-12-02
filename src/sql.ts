@@ -196,25 +196,31 @@ export async function addProjectMember(
   return true;
 }
 
-// Everyone sees the projects they were added to. Admins also see older
-// projects that no admin has been added to yet.
+// Everyone, admins included, only sees the projects they were added to.
 export async function getProjectsForUser(user: User): Promise<Project[]> {
+  const [projects, { data: members }] = await Promise.all([
+    getProjects(),
+    supabase.from("project_members").select("project_id").eq("user_id", user.id),
+  ]);
+  const mine = new Set((members ?? []).map((member) => member.project_id));
+  return projects.filter((project) => mine.has(project.id));
+}
+
+// Older projects that no admin has been added to yet. Admins can see their
+// names and claim them, but can't open them until they do.
+export async function getUnclaimedProjects(): Promise<Project[]> {
   const [projects, admins, { data: members }] = await Promise.all([
     getProjects(),
     getUsersByRole("admin"),
     supabase.from("project_members").select("project_id, user_id"),
   ]);
   const adminIds = new Set(admins.map((admin) => admin.id));
-  const mine = new Set<string>();
-  const hasAdmin = new Set<string>();
-  for (const member of members ?? []) {
-    if (member.user_id === user.id) mine.add(member.project_id);
-    if (adminIds.has(member.user_id)) hasAdmin.add(member.project_id);
-  }
-  return projects.filter(
-    (project) =>
-      mine.has(project.id) || (user.role === "admin" && !hasAdmin.has(project.id)),
+  const claimed = new Set(
+    (members ?? [])
+      .filter((member) => adminIds.has(member.user_id))
+      .map((member) => member.project_id),
   );
+  return projects.filter((project) => !claimed.has(project.id));
 }
 
 export async function canAccessProject(user: User, projectId: string): Promise<boolean> {
