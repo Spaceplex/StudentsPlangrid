@@ -263,6 +263,7 @@ async function setupTaskBoard() {
   const exportButton = document.getElementById("btn-export-map");
   const sheetId = mapElement.dataset.sheetId;
   const currentUser = mapElement.dataset.currentUser || "unknown";
+  const canDelete = mapElement.dataset.canDelete === "true";
 
   const canvas = await renderPdfToCanvas(mapElement.dataset.pdfUrl);
   mapElement.replaceChildren();
@@ -560,10 +561,13 @@ async function setupTaskBoard() {
     const editButton = makeElement("button", "btn btn-sm", "Edit");
     editButton.type = "button";
     editButton.addEventListener("click", () => showTaskForm(task));
-    const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
-    deleteButton.type = "button";
-    deleteButton.addEventListener("click", () => deleteTask(task));
-    actions.append(editButton, deleteButton);
+    actions.append(editButton);
+    if (canDelete) {
+      const deleteButton = makeElement("button", "btn btn-danger btn-sm", "Delete");
+      deleteButton.type = "button";
+      deleteButton.addEventListener("click", () => deleteTask(task));
+      actions.append(deleteButton);
+    }
     container.appendChild(actions);
 
     const mediaSection = makeElement("div", "flex flex-col gap-2 border-t border-zinc-800 pt-4");
