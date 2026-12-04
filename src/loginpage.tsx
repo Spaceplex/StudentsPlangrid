@@ -10,7 +10,7 @@ export const LoginContainer = ({ error = "" }: { error?: string } = {}) => (
       <p class="muted mt-1">Sign in to see your buildings and plans.</p>
     </div>
     <label class="flex flex-col gap-1.5">
-      <span class="label">Email or UMBC ID</span>
+      <span class="label">Email or ID</span>
       <input class="input" type="text" name="username" id="LoginUsername" autocomplete="username" />
     </label>
     <label class="flex flex-col gap-1.5">
@@ -31,7 +31,7 @@ export const RegisterContainer = ({ error = "" }: { error?: string } = {}) => (
       <p class="muted mt-1">Set up your StudentsPlangrid account.</p>
     </div>
     <label class="flex flex-col gap-1.5">
-      <span class="label">UMBC ID</span>
+      <span class="label">ID</span>
       <input class="input" type="text" name="umbcId" id="RegisterUmbcId" placeholder="ab12345" required autofocus />
     </label>
     <label class="flex flex-col gap-1.5">
@@ -107,7 +107,7 @@ export const loginRoutes = new Elysia()
         return <RegisterContainer error="Password must be at least 8 characters." />;
       }
       if (await sql.findUserByLogin(email)) {
-        return <RegisterContainer error="An account with that email or UMBC ID already exists." />;
+        return <RegisterContainer error="An account with that email or ID already exists." />;
       }
 
       const hash = await Bun.password.hash(body.password);
@@ -139,7 +139,7 @@ export const loginRoutes = new Elysia()
     async ({ body, set, cookie: { auth_user } }) => {
       const user = await sql.findUserByLogin(body.username);
       if (!user || !(await Bun.password.verify(body.password, user.password_hash))) {
-        return <LoginContainer error="Invalid email, UMBC ID, or password." />;
+        return <LoginContainer error="Invalid email, ID, or password." />;
       }
 
       // Create a session

@@ -79,7 +79,7 @@ export async function findUserByLogin(
     .eq("umbc_id", cleaned)
     .maybeSingle();
   if (byUmbcId.error) {
-    console.error("Failed to look up user by UMBC ID:", byUmbcId.error.message);
+    console.error("Failed to look up user by ID:", byUmbcId.error.message);
     return null;
   }
   return byUmbcId.data ?? null;
@@ -108,7 +108,7 @@ export async function addUser(user: {
 
   if (error || !data) {
     if (error?.code === "23505") {
-      return { error: "An account with that email or UMBC ID already exists." };
+      return { error: "An account with that email or ID already exists." };
     }
     console.error("Failed to create user:", error?.message);
     return { error: "Could not create account. Please try again." };
